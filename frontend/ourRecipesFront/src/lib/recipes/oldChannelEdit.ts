@@ -16,6 +16,10 @@ import { parseRecipeMessage } from '@/lib/recipes/parser';
 import { recipeFieldsFromParsed } from '@/lib/recipes/recipeFields';
 import { snapshotVersion, type RecipeSnapshotSource } from '@/lib/recipes/versioning';
 import { isArchiveMarked, SOURCE_CHANNEL_OLD } from '@/lib/recipes/ingest';
+import {
+  applyTelegramPhoto,
+  type TelegramPhoto
+} from '@/lib/recipes/oldChannelPhoto';
 import { RECIPE_STATUS_ACTIVE, RECIPE_STATUS_ARCHIVED } from '@/lib/recipes/visibility';
 
 const log = logger.child({ context: 'recipes/oldChannelEdit' });
@@ -25,6 +29,9 @@ export interface OldChannelRecipeRow extends RecipeSnapshotSource {
   telegram_id: number;
   status: string;
   app_edited_at: Date | null;
+  source_photo_key: string | null;
+  source_photo_url: string | null;
+  source_photo_revision: string | null;
 }
 
 /** The row an old-channel message id belongs to, or null when none claimed it. */
@@ -49,6 +56,9 @@ export async function findRecipeByOldChannelSource(
       preparation_time: true,
       difficulty: true,
       image_url: true,
+      source_photo_key: true,
+      source_photo_url: true,
+      source_photo_revision: true,
       status: true,
       app_edited_at: true
     }
@@ -72,9 +82,14 @@ export interface OldChannelEditResult {
  */
 export async function applyOldChannelEdit(
   recipe: OldChannelRecipeRow,
-  text: string
+  text: string,
+  photo?: TelegramPhoto
 ): Promise<OldChannelEditResult> {
   const base = { recipeId: recipe.id, telegramId: recipe.telegram_id, needsReview: false };
+
+  if (photo && recipe.source_photo_revision && recipe.source_photo_revision > photo.revision) {
+    return { action: 'unchanged', ...base };
+  }
 
   // 🗑️ prefix — the channel's deletion convention (ARCHITECTURE §4.4). A
   // status flip, not a content edit: no AI call, no snapshot.
@@ -87,6 +102,11 @@ export async function applyOldChannelEdit(
       log.info({ recipeId: recipe.id }, 'Old-channel 🗑️ edit — recipe archived');
     }
     return { action: 'archived', ...base };
+  }
+
+  const photoUpdated = photo ? await applyTelegramPhoto(recipe, photo) : false;
+  if (!text.trim() || (text === recipe.raw_content && recipe.status !== RECIPE_STATUS_ARCHIVED)) {
+    return { action: photoUpdated ? 'updated' : 'unchanged', ...base };
   }
 
   const formatted = (await reformatRecipe(text)).trim();
@@ -104,7 +124,7 @@ export async function applyOldChannelEdit(
       return { action: 'updated', ...base };
     }
     log.debug({ recipeId: recipe.id }, 'Old-channel edit reformats to identical content — ignoring');
-    return { action: 'unchanged', ...base };
+    return { action: photoUpdated ? 'updated' : 'unchanged', ...base };
   }
 
   const needsReview = recipe.app_edited_at !== null;

@@ -158,11 +158,14 @@ async def download_photo_base64(message: Any) -> Optional[str]:
         return None
 
 
-async def ingest_missing_message(
-    next_client: NextInternalClient, message: Any, text: str
+async def sync_message(
+    next_client: NextInternalClient, message: Any, text: str, *, photo_only: bool = False
 ) -> MessageOutcome:
-    """POST one message the DB is missing through the old-channel ingest route."""
+    """Create a missing recipe or fill its missing photo through the ingest route."""
     photo_base64 = await download_photo_base64(message)
+
+    if photo_only and not photo_base64:
+        return MessageOutcome(source_message_id=message.id, action="failed", error="Photo unavailable")
 
     try:
         result = await next_client.old_channel_ingest(
@@ -170,6 +173,7 @@ async def ingest_missing_message(
             text=text,
             date=message_epoch_seconds(message),
             photo_base64=photo_base64,
+            photo_only=photo_only,
         )
         return MessageOutcome(source_message_id=message.id, action=result.get("action", "unknown"))
 
@@ -236,19 +240,11 @@ async def reconcile(
     _: bool = Depends(require_internal_secret),
 ) -> ReconcileResponse:
     """
-    Scan the last N old-channel messages and ingest whatever the DB is
-    missing.
+    Scan recent channel messages for missing recipes and photos.
 
-    No text-drift detection: the stored ``raw_content`` is always Gemini's
-    reformat of the raw post, so it can never equal the channel text — "the
-    row exists under this ``source_message_id``" is the only signal that
-    matters. A message that already has a row is left alone; the webhook's
-    ``edited_channel_post`` path is what carries channel edits into the DB.
-
-    Each miss costs one Gemini call, so ``ingest_limit`` bounds how many of
-    them this run actually makes; anything past the cap is picked up next
-    time this endpoint is called. Raising both ``limit`` and ``ingest_limit``
-    turns this same endpoint into the one-time full rebuild (see README).
+    Only new recipes use Gemini. An existing recipe with no image can get
+    its photo back without rewriting the recipe text. The same ingest cap
+    bounds both kinds of work, with missing recipes handled first.
     """
     ingest_limit = (
         data.ingest_limit if data.ingest_limit is not None else settings.RECONCILE_INGEST_LIMIT
@@ -263,16 +259,37 @@ async def reconcile(
                 message.id for message, _ in page.messages
             )
 
-            missing = [pair for pair in page.messages if pair[0].id not in known]
+            missing = []
+            missing_photos = []
+            for message, text in page.messages:
+                recipe = known.get(message.id)
+                if recipe is None:
+                    missing.append((message, text))
+                elif (
+                    getattr(message, "photo", None)
+                    and not recipe.get("has_image")
+                    and not recipe.get("has_source_photo")
+                ):
+                    missing_photos.append(message)
+
             to_ingest = missing[:ingest_limit]
             deferred = len(missing) - len(to_ingest)
+            to_repair = missing_photos[:ingest_limit - len(to_ingest)]
+            photos_deferred = len(missing_photos) - len(to_repair)
 
-            outcomes: List[MessageOutcome] = []
-            for message, text in to_ingest:
-                outcomes.append(await ingest_missing_message(next_client, message, text))
+            outcomes = [
+                await sync_message(next_client, message, text)
+                for message, text in to_ingest
+            ]
+            repairs = [
+                await sync_message(next_client, message, "", photo_only=True)
+                for message in to_repair
+            ]
 
+    ingested = sum(1 for outcome in outcomes if outcome.action != "failed")
+    photos_repaired = sum(1 for outcome in repairs if outcome.action == "updated")
+    outcomes.extend(repairs)
     failed = sum(1 for outcome in outcomes if outcome.action == "failed")
-    ingested = len(outcomes) - failed
 
     logger.info(
         "reconcile_finished",
@@ -280,6 +297,8 @@ async def reconcile(
         missing=len(missing),
         ingested=ingested,
         deferred=deferred,
+        photos_repaired=photos_repaired,
+        photos_deferred=photos_deferred,
         failed=failed,
     )
 
@@ -289,6 +308,8 @@ async def reconcile(
         missing=len(missing),
         ingested=ingested,
         deferred=deferred,
+        photos_repaired=photos_repaired,
+        photos_deferred=photos_deferred,
         failed=failed,
         outcomes=outcomes,
     )

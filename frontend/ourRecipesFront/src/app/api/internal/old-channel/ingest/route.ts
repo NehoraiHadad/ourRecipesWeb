@@ -16,6 +16,7 @@
  * ```jsonc
  * { "sourceMessageId": 42, "text": "...", "date": 1700000800, "photoBase64": "..." }
  * // date: unix seconds; photoBase64: the post's photo bytes — both optional
+ * // photoOnly: true to fill an existing recipe's missing image without editing text
  * ```
  *
  * Response: `{ ok, action, telegram_id, recipeId, needs_review? }`, where
@@ -30,6 +31,7 @@ import { NextRequest } from 'next/server';
 import { logger } from '@/lib/logger';
 import { requireInternalSecret } from '@/lib/internal/auth';
 import { ingestOldChannelPost } from '@/lib/recipes/oldChannel';
+import { repairMissingChannelPhoto } from '@/lib/recipes/oldChannelPhoto';
 import { applyOldChannelEdit, findRecipeByOldChannelSource } from '@/lib/recipes/oldChannelEdit';
 
 export const dynamic = 'force-dynamic';
@@ -43,6 +45,7 @@ interface IngestBody {
   text?: unknown;
   date?: unknown;
   photoBase64?: unknown;
+  photoOnly?: unknown;
 }
 
 function badRequest(message: string): Response {
@@ -73,6 +76,10 @@ export async function POST(request: NextRequest): Promise<Response> {
   const text = typeof body?.text === 'string' ? body.text : '';
   const photoBase64 =
     typeof body?.photoBase64 === 'string' && body.photoBase64 ? body.photoBase64 : null;
+  const photoOnly = body?.photoOnly === true;
+  if (photoOnly && !photoBase64) {
+    return badRequest('photoBase64 is required for photo-only repair');
+  }
   // A photo-only post (a photographed recipe, no typed text) is still a recipe.
   if (!text.trim() && !photoBase64) {
     return badRequest('text must be non-empty unless a photo is attached');
@@ -81,23 +88,25 @@ export async function POST(request: NextRequest): Promise<Response> {
   try {
     const existing = await findRecipeByOldChannelSource(sourceMessageId);
 
+    if (!existing && photoOnly) {
+      return Response.json({ ok: false, error: 'Recipe not found' }, { status: 404 });
+    }
     if (existing) {
-      // A photo-only message already has its row; there is no text edit to apply.
-      if (!text.trim()) {
-        return Response.json({
-          ok: true,
-          action: 'unchanged',
-          telegram_id: existing.telegram_id,
-          recipeId: existing.id
-        });
+      const photoAction = photoBase64
+        ? await repairMissingChannelPhoto(existing, photoBase64)
+        : 'unchanged';
+      if (photoOnly && photoAction === 'failed') {
+        return Response.json({ ok: false, error: 'Image storage failed' }, { status: 502 });
       }
-      const edit = await applyOldChannelEdit(existing, text);
+      const edit = photoOnly || !text.trim() ? null : await applyOldChannelEdit(existing, text);
       return Response.json({
         ok: true,
-        action: edit.action,
-        telegram_id: edit.telegramId,
-        recipeId: edit.recipeId,
-        needs_review: edit.needsReview
+        action: edit && edit.action !== 'unchanged' ? edit.action : (
+          photoAction === 'updated' ? 'updated' : 'unchanged'
+        ),
+        telegram_id: existing.telegram_id,
+        recipeId: existing.id,
+        ...(edit ? { needs_review: edit.needsReview } : {})
       });
     }
 

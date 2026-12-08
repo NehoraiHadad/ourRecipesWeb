@@ -13,5 +13,9 @@ const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 try {
   await client.connect();
   await client.query(await readFile('prisma/sql/timer-push.sql', 'utf8'));
-  console.log('Added Timer Push tables and indexes without changing existing recipe tables.');
+  console.log('Applied the Timer Push schema.');
+  if (!process.argv.includes('--timer-push-only')) {
+    await client.query(await readFile('prisma/sql/telegram-recipe-photos.sql', 'utf8'));
+    console.log('Applied the Telegram recipe photo schema.');
+  }
 } finally { await client.end(); }
