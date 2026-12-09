@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "next dev -p 80",
-    "build": "prisma generate && node scripts/applyTimerPushSchema.mjs --on-deploy && next build",
+    "build": "prisma generate && node scripts/applyDeploymentSchema.mjs --on-deploy && next build",
     "start": "next start -p 80",
     "lint": "next lint",
     "postinstall": "prisma generate || echo 'Prisma generate skipped'",
@@ -26,7 +26,7 @@
     "mobile:android": "cap open android",
     "mobile:ios": "cap open ios",
     "push:keys": "node scripts/setupTimerPush.mjs",
-    "push:schema": "node scripts/applyTimerPushSchema.mjs"
+    "push:schema": "node scripts/applyDeploymentSchema.mjs --timer-push-only"
   },
   "dependencies": {
     "@capacitor/android": "8.6.0",

@@ -95,6 +95,10 @@ model Recipe {
   // Media
   image_url    String?  @db.VarChar(500)
   media_type   String?  @db.VarChar(50)
+  // Track the channel image separately from an image edited in the app.
+  source_photo_key      String?
+  source_photo_url      String? @db.VarChar(500)
+  source_photo_revision String?
 
   // Timestamps
   created_at   DateTime @default(now())

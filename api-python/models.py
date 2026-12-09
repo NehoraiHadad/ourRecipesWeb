@@ -47,6 +47,8 @@ class ReconcileResponse(BaseModel):
     ingested: int
     #: Missing messages left for a future run because the cap was hit.
     deferred: int
+    photos_repaired: int
+    photos_deferred: int
     failed: int
     outcomes: List[MessageOutcome] = []
 

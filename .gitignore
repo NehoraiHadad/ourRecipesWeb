@@ -32,6 +32,7 @@
 *.log
 *.sql
 !frontend/ourRecipesFront/prisma/sql/timer-push.sql
+!frontend/ourRecipesFront/prisma/sql/telegram-recipe-photos.sql
 *.db
 
 # Environment variables and configuration

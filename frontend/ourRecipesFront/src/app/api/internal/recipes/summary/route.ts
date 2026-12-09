@@ -2,10 +2,9 @@
  * GET /api/internal/recipes/summary — what the reconcile job compares against.
  *
  * The Python function reads the last N old-channel messages and needs to
- * answer one question per message: *does a row already claim this
- * `source_message_id`?* There is no text comparison — the stored
- * `raw_content` is Gemini's reformat of the raw post, so it can never equal
- * the channel text; existence is the only signal (ARCHITECTURE §4.6).
+ * find which messages have an existing row and whether they already have
+ * an image. The stored `raw_content` is Gemini's reformat, so this route
+ * does not compare it against the channel's raw text.
  *
  * Auth: `Authorization: Bearer <INTERNAL_API_SECRET>`.
  *
@@ -20,7 +19,7 @@
  *   "count": 1,
  *   "recipes": [
  *     { "source_message_id": 12, "telegram_id": -900123, "status": "ACTIVE",
- *       "has_image": true, "updated_at": "2026-08-25T09:00:00.000Z" }
+ *       "has_image": true, "has_source_photo": true, "updated_at": "2026-08-25T09:00:00.000Z" }
  *   ]
  * }
  * ```
@@ -77,6 +76,7 @@ export async function GET(request: NextRequest): Promise<Response> {
         source_message_id: true,
         telegram_id: true,
         image_url: true,
+        source_photo_url: true,
         status: true,
         updated_at: true
       }
@@ -87,6 +87,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       telegram_id: recipe.telegram_id,
       status: recipe.status,
       has_image: Boolean(recipe.image_url),
+      has_source_photo: Boolean(recipe.source_photo_url),
       updated_at: recipe.updated_at ? recipe.updated_at.toISOString() : null
     }));
 

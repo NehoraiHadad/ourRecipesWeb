@@ -86,6 +86,7 @@ class NextInternalClient:
         text: str,
         date: Optional[int] = None,
         photo_base64: Optional[str] = None,
+        photo_only: bool = False,
     ) -> Dict[str, Any]:
         """
         Push one old-channel message through the AI reformat + store pipeline.
@@ -101,6 +102,8 @@ class NextInternalClient:
             body["date"] = date
         if photo_base64:
             body["photoBase64"] = photo_base64
+        if photo_only:
+            body["photoOnly"] = True
 
         response = await self.client.post("/api/internal/old-channel/ingest", json=body)
         response.raise_for_status()

@@ -32,6 +32,8 @@ export interface OldChannelInput {
   text: string;
   /** Bot API `file_id` of the post's photo (webhook path). */
   photoFileId?: string | null;
+  photoKey?: string | null;
+  photoRevision?: string;
   /** Base64 photo bytes (Telethon reconcile/rebuild path — no usable file_id). */
   photoBase64?: string | null;
   /** Original post time, used as `created_at` when the row is first created. */
@@ -112,6 +114,8 @@ export async function ingestOldChannelPost(input: OldChannelInput): Promise<OldC
     source: { channel: SOURCE_CHANNEL_OLD, messageId: sourceMessageId },
     text,
     photoFileId: input.photoFileId ?? null,
+    photoKey: input.photoKey ?? null,
+    photoRevision: input.photoRevision,
     photoBase64: input.photoBase64 ?? null,
     messageDate: input.messageDate ?? null
   });

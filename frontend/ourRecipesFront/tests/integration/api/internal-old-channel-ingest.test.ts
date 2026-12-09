@@ -61,6 +61,7 @@ function trackedRecipe(overrides: Record<string, unknown> = {}) {
     preparation_time: 45,
     difficulty: 'EASY',
     image_url: null,
+    source_photo_revision: null,
     status: 'ACTIVE',
     app_edited_at: null,
     ...overrides
@@ -156,8 +157,8 @@ describe('POST /api/internal/old-channel/ingest', () => {
       expect(storeImageBase64).toHaveBeenCalledWith('AAAA', expect.any(Number));
     });
 
-    it('answers unchanged for a photo-only message a row already claims', async () => {
-      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe() as any);
+    it('preserves an existing image on a photo-only replay', async () => {
+      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe({ image_url: 'https://blob.example/existing.jpg' }) as any);
 
       const response = await ingestPOST(
         ingestRequest({ sourceMessageId: 46, text: '', photoBase64: 'AAAA' })
@@ -167,7 +168,36 @@ describe('POST /api/internal/old-channel/ingest', () => {
       const json = await parseJsonResponse<any>(response);
       expect(json).toMatchObject({ ok: true, action: 'unchanged', telegram_id: -900123 });
       expect(reformatRecipe).not.toHaveBeenCalled();
-      expect(prismaMock.recipe.update).not.toHaveBeenCalled();
+      expect(prismaMock.recipe.updateMany).not.toHaveBeenCalled();
+      expect(storeImageBase64).not.toHaveBeenCalled();
+    });
+
+    it('repairs a missing photo without regenerating the existing recipe text', async () => {
+      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe() as any);
+      prismaMock.recipe.updateMany.mockResolvedValue({ count: 1 });
+      vi.mocked(storeImageBase64).mockResolvedValue('https://blob.example/recovered.jpg');
+
+      const response = await ingestPOST(ingestRequest({
+        sourceMessageId: 46, text: 'Original Telegram caption', photoBase64: 'AAAA', photoOnly: true
+      }));
+
+      expect(await parseJsonResponse(response)).toMatchObject({ action: 'updated', recipeId: 11 });
+      expect(reformatRecipe).not.toHaveBeenCalled();
+      expect(prismaMock.recipe.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ image_url: 'https://blob.example/recovered.jpg' })
+      }));
+    });
+
+    it('reports failed photo storage so the next reconcile can retry', async () => {
+      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe() as any);
+      vi.mocked(storeImageBase64).mockResolvedValue(null);
+
+      const response = await ingestPOST(ingestRequest({
+        sourceMessageId: 46, photoBase64: 'AAAA', photoOnly: true
+      }));
+
+      expect(response.status).toBe(502);
+      expect(prismaMock.recipe.updateMany).not.toHaveBeenCalled();
     });
 
     it('falls back to the raw caption when the AI cannot make a recipe of it', async () => {

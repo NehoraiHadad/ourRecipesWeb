@@ -59,6 +59,8 @@ export interface IngestRecipeInput {
   text: string;
   /** Bot API `file_id` of the largest photo size, if the message carries one. */
   photoFileId?: string | null;
+  photoKey?: string | null;
+  photoRevision?: string;
   /** Base64 photo bytes (Telethon history reads, which have no usable file_id). */
   photoBase64?: string | null;
   /** Pre-resolved image URL, when the caller already stored the blob. */
@@ -109,16 +111,14 @@ export function stripArchiveMarker(text: string): string {
 }
 
 /** Largest `PhotoSize` of a message — Telegram sends them in ascending order. */
-export function largestPhotoFileId(
-  photos: Array<{ file_id: string; file_size?: number }> | undefined | null
-): string | null {
+export function largestPhoto<T extends { file_size?: number }>(
+  photos: T[] | undefined | null
+): T | null {
   if (!photos || photos.length === 0) return null;
 
-  const largest = photos.reduce((best, current) =>
+  return photos.reduce((best, current) =>
     (current.file_size ?? 0) >= (best.file_size ?? 0) ? current : best
   );
-
-  return largest.file_id ?? photos[photos.length - 1].file_id ?? null;
 }
 
 /** Resolves whichever image form the caller supplied into a Blob URL. */
@@ -199,7 +199,14 @@ export async function ingestRecipeMessage(input: IngestRecipeInput): Promise<Ing
     // Still meaningful without the outgoing mirror: "last time content
     // arrived from the channel".
     last_sync: new Date(),
-    ...(imageUrl ? { image_url: imageUrl, media_type: 'image_url' } : {})
+    ...(imageUrl ? { image_url: imageUrl, media_type: 'image_url' } : {}),
+    ...(input.source && imageUrl ? {
+      source_photo_key: input.photoKey ?? null,
+      source_photo_url: imageUrl
+    } : {}),
+    ...(input.photoRevision && (imageUrl || !hasIncomingImage)
+      ? { source_photo_revision: input.photoRevision }
+      : {})
   };
 
   const recipe = await prisma.recipe.upsert({

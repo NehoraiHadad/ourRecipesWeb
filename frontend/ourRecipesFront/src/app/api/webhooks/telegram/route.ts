@@ -37,12 +37,14 @@ import { NextRequest } from 'next/server';
 import { logger } from '@/lib/logger';
 import { unauthorizedResponse, verifyTelegramWebhookSecret } from '@/lib/internal/auth';
 import { classifyChannel } from '@/lib/telegram/channels';
-import { largestPhotoFileId } from '@/lib/recipes/ingest';
+import { largestPhoto } from '@/lib/recipes/ingest';
+import { telegramPhotoRevision } from '@/lib/recipes/oldChannelPhoto';
 import { ingestOldChannelPost } from '@/lib/recipes/oldChannel';
 import { applyOldChannelEdit, findRecipeByOldChannelSource } from '@/lib/recipes/oldChannelEdit';
 import type { TelegramMessage, TelegramUpdate } from '@/lib/telegram/types';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const log = logger.child({ context: 'api/webhooks/telegram' });
 
@@ -98,24 +100,19 @@ export async function POST(request: NextRequest): Promise<Response> {
     }
 
     const text = messageText(message);
-    const photoFileId = largestPhotoFileId(message.photo);
-    if (!text.trim() && !photoFileId) {
+    const photo = largestPhoto(message.photo);
+    if (!isEdit && !text.trim() && !photo) {
       return ack({ ignored: 'old_channel_empty' });
     }
 
+    const revision = telegramPhotoRevision(message.edit_date ?? message.date, update.update_id);
     const existing = await findRecipeByOldChannelSource(message.message_id);
     if (existing) {
-      // A photo-only message already has its row; there is no text edit to apply.
-      if (!text.trim()) {
-        return ack({
-          source: 'old_channel',
-          edited: isEdit,
-          sourceMessageId: message.message_id,
-          telegram_id: existing.telegram_id,
-          action: 'unchanged'
-        });
-      }
-      const edit = await applyOldChannelEdit(existing, text);
+      const edit = await applyOldChannelEdit(existing, text, {
+        fileId: photo?.file_id ?? null,
+        key: photo?.file_unique_id || photo?.file_id || null,
+        revision
+      });
       return ack({
         source: 'old_channel',
         edited: isEdit,
@@ -126,10 +123,15 @@ export async function POST(request: NextRequest): Promise<Response> {
       });
     }
 
+    if (!text.trim() && !photo) {
+      return ack({ ignored: 'old_channel_empty' });
+    }
     const result = await ingestOldChannelPost({
       sourceMessageId: message.message_id,
       text,
-      photoFileId,
+      photoFileId: photo?.file_id,
+      photoKey: photo?.file_unique_id || photo?.file_id,
+      photoRevision: revision,
       messageDate: message.date ? new Date(message.date * 1000) : null
     });
 

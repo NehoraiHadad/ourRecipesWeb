@@ -76,6 +76,9 @@ function trackedRecipe(overrides: Record<string, unknown> = {}) {
     preparation_time: 45,
     difficulty: 'EASY',
     image_url: null,
+    source_photo_key: null,
+    source_photo_url: null,
+    source_photo_revision: null,
     status: 'ACTIVE',
     app_edited_at: null,
     ...overrides
@@ -97,6 +100,7 @@ describe('POST /api/webhooks/telegram', () => {
     resetPrismaMock();
     vi.mocked(reformatRecipe).mockReset();
     vi.mocked(storeTelegramPhoto).mockReset();
+    prismaMock.recipe.updateMany.mockResolvedValue({ count: 1 });
 
     process.env.TELEGRAM_WEBHOOK_SECRET = WEBHOOK_SECRET;
     process.env.TELEGRAM_CHANNEL_ID = String(MAIN_CHANNEL_ID);
@@ -301,8 +305,10 @@ describe('POST /api/webhooks/telegram', () => {
       expect(storeTelegramPhoto).toHaveBeenCalledWith('photo-1');
     });
 
-    it('answers unchanged for a photo-only edit of a message a row already claims', async () => {
+    it('adds a photo to an already imported recipe without requiring new text', async () => {
       prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe() as any);
+
+      vi.mocked(storeTelegramPhoto).mockResolvedValue('https://blob.example/new.jpg');
 
       const response = await webhookPOST(
         webhookRequest({
@@ -316,9 +322,16 @@ describe('POST /api/webhooks/telegram', () => {
 
       expect(response.status).toBe(200);
       const json = await parseJsonResponse<any>(response);
-      expect(json).toMatchObject({ ok: true, action: 'unchanged', telegram_id: -900123 });
+      expect(json).toMatchObject({ ok: true, action: 'updated', telegram_id: -900123 });
       expect(reformatRecipe).not.toHaveBeenCalled();
       expect(prismaMock.recipe.update).not.toHaveBeenCalled();
+      expect(prismaMock.recipe.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 11, image_url: null, source_photo_revision: null },
+        data: expect.objectContaining({
+          image_url: 'https://blob.example/new.jpg',
+          source_photo_url: 'https://blob.example/new.jpg'
+        })
+      }));
     });
 
     it('falls back to the raw caption when the AI cannot make a recipe of a photo post', async () => {
@@ -396,6 +409,89 @@ describe('POST /api/webhooks/telegram', () => {
       (prismaMock.$transaction as any).mockImplementation((cb: any) => cb(prismaMock));
       prismaMock.recipeVersion.findMany.mockResolvedValue([]);
       prismaMock.recipeVersion.aggregate.mockResolvedValue({ _max: { version_num: 2 } } as any);
+    });
+
+    const sourceImage = 'https://blob.example/previous.jpg';
+
+    function mediaEdit(photo?: { file_id: string; file_unique_id: string }[]) {
+      return webhookRequest({
+        update_id: 11,
+        edited_channel_post: oldChannelMessage({
+          text: undefined,
+          caption: photo ? RECIPE_TEXT : undefined,
+          photo
+        })
+      });
+    }
+
+    it('replaces a Telegram photo even when the caption is unchanged', async () => {
+      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe({
+        image_url: sourceImage, source_photo_url: sourceImage, source_photo_key: 'previous'
+      }) as any);
+      vi.mocked(storeTelegramPhoto).mockResolvedValue('https://blob.example/new.jpg');
+
+      const response = await webhookPOST(mediaEdit([{ file_id: 'file-new', file_unique_id: 'new' }]));
+
+      expect(await parseJsonResponse(response)).toMatchObject({ action: 'updated' });
+      expect(storeTelegramPhoto).toHaveBeenCalledWith('file-new');
+      expect(prismaMock.recipe.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          image_url: 'https://blob.example/new.jpg',
+          source_photo_key: 'new',
+          source_photo_url: 'https://blob.example/new.jpg'
+        })
+      }));
+      expect(reformatRecipe).not.toHaveBeenCalled();
+    });
+
+    it('clears the recipe image when an edit removes its Telegram photo', async () => {
+      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe({
+        image_url: sourceImage, source_photo_url: sourceImage, source_photo_key: 'previous'
+      }) as any);
+
+      const response = await webhookPOST(mediaEdit());
+
+      expect(await parseJsonResponse(response)).toMatchObject({ action: 'updated' });
+      expect(prismaMock.recipe.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          image_url: null, media_type: null, source_photo_key: null, source_photo_url: null
+        })
+      }));
+    });
+
+    it('preserves an app image when the Telegram source photo disappears', async () => {
+      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe({
+        image_url: 'https://blob.example/app.jpg',
+        source_photo_url: sourceImage,
+        source_photo_key: 'previous'
+      }) as any);
+
+      const response = await webhookPOST(mediaEdit());
+
+      expect(await parseJsonResponse(response)).toMatchObject({ action: 'unchanged' });
+      expect(prismaMock.recipe.updateMany.mock.calls[0][0].data).not.toHaveProperty('image_url');
+    });
+
+    it('skips out-of-order media changes and keeps the same photo across file ids', async () => {
+      prismaMock.recipe.findUnique.mockResolvedValueOnce(trackedRecipe({
+        image_url: sourceImage,
+        source_photo_url: sourceImage,
+        source_photo_key: 'same',
+        source_photo_revision: '001700000801:000000000012'
+      }) as any);
+
+      await webhookPOST(mediaEdit());
+      expect(prismaMock.recipe.updateMany).not.toHaveBeenCalled();
+
+      prismaMock.recipe.findUnique.mockResolvedValue(trackedRecipe({
+        image_url: sourceImage,
+        source_photo_url: sourceImage,
+        source_photo_key: 'same'
+      }) as any);
+      await webhookPOST(mediaEdit([{ file_id: 'another-file-id', file_unique_id: 'same' }]));
+
+      expect(storeTelegramPhoto).not.toHaveBeenCalled();
+      expect(prismaMock.recipe.updateMany.mock.calls[0][0].data).not.toHaveProperty('image_url');
     });
 
     it('updates the matching row: reformat, snapshot, overwrite', async () => {
