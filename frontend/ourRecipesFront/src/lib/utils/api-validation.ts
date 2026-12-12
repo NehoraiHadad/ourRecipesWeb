@@ -40,7 +40,7 @@ export function parsePaginationParams(url: URL) {
   const page = parseInt(url.searchParams.get('page') || '1', 10);
   const pageSize = parseInt(url.searchParams.get('pageSize') || '20', 10);
 
-  if (page < 1 || pageSize < 1 || pageSize > 100) {
+  if (!Number.isSafeInteger(page) || !Number.isSafeInteger(pageSize) || page < 1 || pageSize < 1 || pageSize > 100) {
     throw BadRequestError('Invalid pagination parameters');
   }
 
@@ -68,7 +68,7 @@ export function validateId(id: string | undefined): number {
   }
 
   const numId = parseInt(id, 10);
-  if (isNaN(numId) || numId < 1) {
+  if (!/^\d+$/.test(id) || numId > 2147483647 || numId < 1) {
     throw BadRequestError('Invalid ID format');
   }
 
@@ -88,7 +88,7 @@ export function validateTelegramId(id: string | undefined): number {
   }
 
   const numId = parseInt(id, 10);
-  if (isNaN(numId) || numId === 0) {
+  if (!/^-?\d+$/.test(id) || numId < -2147483648 || numId > 2147483647 || numId === 0) {
     throw BadRequestError('Invalid ID format');
   }
 

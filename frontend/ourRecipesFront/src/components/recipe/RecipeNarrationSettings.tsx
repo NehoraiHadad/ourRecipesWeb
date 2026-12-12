@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { modelStorage, prepareVoiceAssets } from '@/lib/voice/voiceAssets';
 import { noaAssets, noaBytes, supportsNoa } from '@/lib/voice/localNarrator';
@@ -18,6 +18,7 @@ export default function RecipeNarrationSettings({system, installed, usingNoa, se
   const [message,setMessage] = useState('');
   const lifetime = useRef(0);
   const download = useRef<AbortController | null>(null);
+  const invalidate = useCallback(() => { lifetime.current++; }, []);
   useEffect(() => {
     const id = ++lifetime.current;
     const available = supportsNoa();
@@ -25,8 +26,8 @@ export default function RecipeNarrationSettings({system, installed, usingNoa, se
     if (available) void modelStorage(noaAssets).then(s => {
       if (id === lifetime.current) {setInstalled(s === 'complete'); setPartial(s === 'partial');}
     }).catch(() => { if (id === lifetime.current) setSupported(false); });
-    return () => {lifetime.current++; download.current?.abort();};
-  }, [setInstalled]);
+    return () => {invalidate(); download.current?.abort();};
+  }, [invalidate, setInstalled]);
 
   async function install() {
     const id = ++lifetime.current;

@@ -19,12 +19,15 @@ import type {
   Part,
   PartListUnion
 } from '@google/genai';
+import { z } from 'zod';
 import { logger } from '@/lib/logger';
+import { observeGemini } from '@/lib/ai/gemini/observe';
 import { getGeminiVia } from '@/lib/ai/gemini/client';
 import { getModelFor } from '@/lib/ai/models';
 import { withRetry } from '@/lib/ai/gemini/retry';
 import { MENU_TOOL_DECLARATIONS } from './declarations';
-import { AGENT_KICKOFF, buildSystemPrompt } from './prompt';
+import { conflictsWithDiet } from './dietary';
+import { buildKickoff, buildSystemPrompt } from './prompt';
 import { executeMenuTool } from './tools';
 import type { MenuPreferences } from './types';
 
@@ -48,11 +51,19 @@ export interface MenuAgentResult {
   /** The model's free-text conclusion; `finalize` turns it into a typed plan. */
   conclusion: string;
   iterations: number;
+  /** Per-session evidence. A review call or a guessed id is not a recipe lookup. */
+  candidates: Map<number, string>;
+  reviewed?: number[][];
 }
 
-function buildConfig(preferences: MenuPreferences): GenerateContentConfig {
+const reviewedMeals = z.array(z.object({
+  meal_type: z.string().trim(),
+  recipes: z.array(z.object({ recipe_id: z.number().int().positive() })).min(1)
+}));
+
+function buildConfig(): GenerateContentConfig {
   return {
-    systemInstruction: buildSystemPrompt(preferences),
+    systemInstruction: buildSystemPrompt(),
     tools: [{ functionDeclarations: MENU_TOOL_DECLARATIONS }]
   };
 }
@@ -88,11 +99,15 @@ async function runCall(call: FunctionCall): Promise<Part> {
 }
 
 export async function runMenuAgent(preferences: MenuPreferences): Promise<MenuAgentResult> {
-  const config = buildConfig(preferences);
+  const config = buildConfig();
+  const candidates = new Map<number, string>();
+  let reviewed: number[][] | undefined;
   const assignment = getModelFor('menu_agent');
   const chat = getGeminiVia(assignment.provider).chats.create({ model: assignment.model, config });
 
-  let response = await send(chat, AGENT_KICKOFF, config);
+  const turn = (message: PartListUnion, settings: GenerateContentConfig) =>
+    observeGemini('menu-turn', assignment.model, () => send(chat, message, settings), assignment.provider);
+  let response = await turn(buildKickoff(preferences), config);
 
   for (let iteration = 1; iteration <= MAX_AGENT_ITERATIONS; iteration++) {
     const calls = response.functionCalls ?? [];
@@ -100,14 +115,14 @@ export async function runMenuAgent(preferences: MenuPreferences): Promise<MenuAg
       const conclusion = response.text?.trim() ?? '';
       if (conclusion) {
         logger.info({ iterations: iteration - 1 }, 'Menu agent finished planning');
-        return { conclusion, iterations: iteration - 1 };
+        return { candidates, reviewed, conclusion, iterations: iteration - 1 };
       }
       // The KIE proxy occasionally answers a turn with no candidates at all
       // (HTTP 200, empty body) under load; ending the session here would fail
       // finalize with an empty plan, so nudge once for the summary instead.
       logger.warn({ iteration }, 'Menu agent got an empty model turn, nudging for a summary');
-      const nudged = await send(chat, EMPTY_TURN_NUDGE, { systemInstruction: config.systemInstruction });
-      return { conclusion: nudged.text ?? '', iterations: iteration - 1 };
+      const nudged = await turn(EMPTY_TURN_NUDGE, { systemInstruction: config.systemInstruction });
+      return { candidates, reviewed, conclusion: nudged.text ?? '', iterations: iteration - 1 };
     }
 
     logger.debug(
@@ -116,12 +131,38 @@ export async function runMenuAgent(preferences: MenuPreferences): Promise<MenuAg
     );
 
     const parts = await Promise.all(calls.map(runCall));
-    response = await send(chat, parts, config);
+    for (const part of parts) {
+      const tool = part.functionResponse;
+      if (!tool || !['search_recipes', 'get_recipes_details'].includes(tool.name ?? '')) continue;
+      const result = tool.response;
+      if (!result || !Array.isArray(result.recipes)) continue;
+      result.recipes = result.recipes.filter(recipe => {
+        if (conflictsWithDiet(recipe.categories, preferences.dietary_type)) return false;
+        candidates.set(recipe.id, recipe.title);
+        return true;
+      });
+    }
+    // Keep the approved IDs even if the model omits them from its summary.
+    parts.forEach((part, i) => {
+      const tool = part.functionResponse;
+      if (tool?.name !== 'review_menu_draft') return;
+      reviewed = undefined;
+      if (!tool.response?.ok) return;
+      const draft = reviewedMeals.safeParse(calls[i].args?.meals);
+      if (!draft.success || draft.data.length !== preferences.meal_types.length ||
+          draft.data.some((meal, index) => meal.meal_type !== preferences.meal_types[index] ||
+            meal.recipes.some(recipe => !candidates.has(recipe.recipe_id)))) {
+        tool.response = { ok: false, issues: ['יש לכלול את כל הארוחות לפי הסדר ורק מתכונים שהתקבלו בכלים ומתאימים לסוג התפריט.'] };
+        return;
+      }
+      reviewed = draft.data.map(meal => meal.recipes.map(recipe => recipe.recipe_id));
+    });
+    response = await turn(parts, config);
   }
 
   logger.warn({ maxIterations: MAX_AGENT_ITERATIONS }, 'Menu agent hit the iteration cap');
   // The capped turn may still be mid-tool-call, so ask for a summary with the
   // tools withheld instead of finalizing whatever half-turn we are holding.
-  const wrapUp = await send(chat, WRAP_UP, { systemInstruction: config.systemInstruction });
-  return { conclusion: wrapUp.text ?? response.text ?? '', iterations: MAX_AGENT_ITERATIONS };
+  const wrapUp = await turn(WRAP_UP, { systemInstruction: config.systemInstruction });
+  return { candidates, reviewed, conclusion: wrapUp.text ?? response.text ?? '', iterations: MAX_AGENT_ITERATIONS };
 }

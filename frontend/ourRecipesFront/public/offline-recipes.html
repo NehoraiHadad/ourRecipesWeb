@@ -1,0 +1,170 @@
+<!doctype html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f6faf8">
+<meta name="robots" content="noindex">
+<title>מתכונים בלי רשת</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6faf8;color:#1e3531;font:1.0625rem/1.7 system-ui,sans-serif;overflow-wrap:anywhere}
+header,main{max-width:44rem;margin:auto;padding:1rem}
+header,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem}
+main{padding-top:0}
+a,button,summary{color:#086657;font:inherit;font-weight:600;cursor:pointer;min-height:44px;padding:.5rem 0}
+h1{font-size:1.65rem;line-height:1.3;margin:1rem 0 .3rem}
+h2{font-size:1.2rem;margin:1.25rem 0 .4rem}
+p{margin:.25rem 0 .8rem}
+.muted,small{color:#4f6461;font-size:.92rem}
+article,.item{background:#fff;border:1px solid #d4e5df;border-radius:1rem;padding:1rem;margin:.8rem 0}
+.item{display:block;text-decoration:none}
+.item strong,.item small{display:block}
+input[type=search]{font:inherit;width:100%;padding:.65rem;border:1px solid #81968d;border-radius:.7rem;background:white}
+button{background:#fff;border:1px solid #bbcec8;border-radius:.6rem;padding:.5rem .9rem}
+.danger{color:#902932}
+:focus-visible{outline:3px solid #17715f;outline-offset:3px}
+label{display:flex;gap:.75rem;align-items:flex-start;min-height:44px;border-bottom:1px solid #e8efec;padding:.6rem 0;cursor:pointer}
+input[type=checkbox]{width:1.3rem;height:1.3rem;flex-shrink:0;accent-color:#086657;margin:.25rem 0}
+input:checked+span{text-decoration:line-through;color:#566961}
+.copy{white-space:pre-wrap}
+@media (prefers-reduced-motion:no-preference){article{animation:appear .18s ease-out}@keyframes appear{from{transform:translateY(4px)}}}
+</style>
+</head>
+<body>
+<header><a id="back" href="/offline-recipes.html">כל העותקים</a><span class="muted" id="connection"></span><a href="/" id="home">לאפליקציה</a></header>
+<main><noscript>כדי לקרוא את העותקים במכשיר דרוש JavaScript.</noscript></main>
+<script>
+(() => {
+  'use strict';
+  const main = document.querySelector('main');
+  const accountKey = 'recipes:offline:account';
+  const reader = '/offline-recipes.html';
+  const direct = location.pathname.match(/^\/recipe\/(-?\d+)\/?$/);
+  const date = new Intl.DateTimeFormat('he-IL', {dateStyle:'medium'});
+  function add(parent, tag, text, className) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    parent.append(node);
+    return node;
+  }
+  function connection() {
+    document.querySelector('#connection').textContent = navigator.onLine ? 'עותקים במכשיר' : 'ללא חיבור לרשת';
+    document.querySelector('#home').hidden = !navigator.onLine;
+  }
+  function render() {
+    main.replaceChildren();
+    const selected = direct ? direct[1] : location.hash.slice(1);
+    document.querySelector('#back').hidden = !selected;
+    const owner = localStorage.getItem(accountKey);
+    if (!owner) {
+      add(main, 'h1', 'מתכונים בלי רשת');
+      add(main, 'p', 'כדי לשמור מתכונים במכשיר יש להיכנס לאפליקציה עם חיבור לרשת.');
+      return;
+    }
+    const prefix = 'recipes:offline:v1:' + encodeURIComponent(owner) + ':';
+    const entries = [];
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(prefix)) continue;
+      try {
+        const r = JSON.parse(localStorage.getItem(key));
+        if (Number.isSafeInteger(r.id) && key === prefix + r.id && typeof r.title === 'string' &&
+          Array.isArray(r.ingredients) && Number.isFinite(r.savedAt)) entries.push(r);
+      } catch { /* One broken record does not hide the rest. */ }
+    }
+    if (selected) {
+      const r = entries.find(row => String(row.id) === selected);
+      if (!r) {
+        add(main, 'h1', 'אין עותק של המתכון הזה במכשיר');
+        add(main, 'p', 'אפשר לפתוח את רשימת העותקים או לחזור למתכון כשהחיבור יתחדש.');
+        return;
+      }
+      add(main, 'h1', r.title);
+      add(main, 'p', 'עותק מקומי מיום ' + date.format(r.savedAt) + ' · כמויות מקוריות', 'muted');
+      const card = add(main, 'article');
+      const info = [r.servings && r.servings + ' מנות', r.preparation && r.preparation + ' דקות הכנה',
+        r.cooking && r.cooking + ' דקות בישול'].filter(Boolean);
+      if (info.length) add(card, 'p', info.join(' · '), 'muted');
+      if (r.ingredients.length) {
+        add(card, 'h2', 'מצרכים');
+        for (const item of r.ingredients) {
+          const label = add(card, 'label');
+          add(label, 'input').type = 'checkbox';
+          add(label, 'span', item);
+        }
+      }
+      if (r.instructions) {
+        add(card, 'h2', 'אופן ההכנה');
+        add(card, 'p', r.instructions, 'copy');
+      }
+      if (r.original) {
+        const source = add(card, 'details');
+        source.open = !r.instructions;
+        add(source, 'summary', 'הטקסט המקורי');
+        add(source, 'p', r.original, 'copy');
+      }
+      const remove = add(main, 'details');
+      add(remove, 'summary', 'הסרה מהמכשיר', 'danger');
+      add(remove, 'p', 'העותק המקומי יימחק. המתכון בספר יישאר ללא שינוי.');
+      add(remove, 'button', 'אישור הסרה', 'danger').onclick = () => {
+        try {
+          if (localStorage.getItem(accountKey) !== owner) return refresh();
+          localStorage.removeItem(prefix + r.id);
+          location.replace(reader);
+        } catch { add(remove, 'p', 'לא ניתן למחוק את העותק. בדקו הרשאות אחסון.'); }
+      };
+      return;
+    }
+
+    add(main, 'h1', 'מתכונים בלי רשת');
+    add(main, 'p', 'העותקים נשמרים בדפדפן הזה ונמחקים ביציאה מהחשבון או בהחלפתו.', 'muted');
+    if (!entries.length) {
+      add(main, 'p', 'עדיין אין כאן מתכונים. פתחו מתכון באפליקציה ובחרו ״שמירה לקריאה בלי רשת״.');
+      return;
+    }
+    entries.sort((a,b) => b.savedAt - a.savedAt);
+    const search = add(main, 'input');
+    search.type = 'search';
+    search.placeholder = 'חיפוש בשם המתכון או במצרכים';
+    search.setAttribute('aria-label', search.placeholder);
+    const list = add(main, 'div');
+    function filter() {
+      const query = search.value.trim().toLocaleLowerCase();
+      list.replaceChildren();
+      for (const r of entries) {
+        if (![r.title, ...r.ingredients].join(' ').toLocaleLowerCase().includes(query)) continue;
+        const link = add(list, 'a', '', 'item');
+        link.href = reader + '#' + r.id;
+        add(link, 'strong', r.title);
+        add(link, 'small', 'נשמר במכשיר · ' + date.format(r.savedAt));
+      }
+      if (!list.childElementCount) add(list, 'p', 'לא נמצאו מתכונים מתאימים.').setAttribute('role','status');
+    }
+    search.oninput = filter;
+    filter();
+  }
+  function refresh() {
+    connection();
+    try { render(); } catch {
+      main.replaceChildren();
+      add(main, 'p', 'האחסון במכשיר אינו זמין. בדקו את הגדרות הדפדפן.');
+    }
+  }
+  window.addEventListener('hashchange', () => {
+    refresh();
+    const heading = main.querySelector('h1');
+    if (heading) { heading.tabIndex = -1; heading.focus(); }
+  });
+  window.addEventListener('online', connection);
+  window.addEventListener('offline', connection);
+  window.addEventListener('storage', event => {
+    if (!event.key || event.key.startsWith('recipes:offline:')) refresh();
+  });
+  window.addEventListener('pagehide', () => main.replaceChildren());
+  window.addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+  refresh();
+})();
+</script>
+</body>
+</html>

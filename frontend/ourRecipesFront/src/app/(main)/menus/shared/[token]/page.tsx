@@ -1,13 +1,15 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import MealCourseCard from '@/components/menu/MealCourseCard';
+import styles from '@/components/menu/Menu.module.css';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 import { menuService } from '@/services/menuService';
 import { RecipeService } from '@/services/recipeService';
 import { useNotification } from '@/context/NotificationContext';
 import Spinner from '@/components/ui/Spinner';
 import Modal from '@/components/Modal';
-import RecipeDetails from '@/components/recipe/RecipeDetails';
+import RecipeDisplay from '@/components/RecipeDisplay';
 import type { Menu } from '@/types';
 import type { SerializedRecipe } from '@/lib/serializers/recipeTypes';
 
@@ -24,13 +26,7 @@ export default function SharedMenuPage() {
   const [loadingRecipe, setLoadingRecipe] = useState<boolean>(false);
   const [loadingMessage, setLoadingMessage] = useState<string>('טוען תפריט...');
 
-  useEffect(() => {
-    if (shareToken) {
-      loadSharedMenu();
-    }
-  }, [shareToken]);
-
-  const loadSharedMenu = async () => {
+  const loadSharedMenu = useCallback(async () => {
     setLoading(true);
     setError('');
     setLoadingMessage('טוען תפריט...');
@@ -48,7 +44,7 @@ export default function SharedMenuPage() {
 
       // No cold-start wording any more: the API is serverless and same-origin
       // (ARCHITECTURE §3) — a slow response is a real failure, not a sleeping host.
-      let errorMessage = 'שגיאה בטעינת התפריט';
+      let errorMessage = err.status === 404 ? 'הקישור אינו תקף או שהשיתוף בוטל' : 'שגיאה בטעינת התפריט';
       if (err.name === 'TimeoutError' || err.status === 408) {
         errorMessage = 'הבקשה ארכה זמן רב מדי. אנא רענן את הדף ונסה שוב.';
       } else if (err.status === 502 || err.status === 504) {
@@ -68,7 +64,13 @@ export default function SharedMenuPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [shareToken]);
+
+  useEffect(() => {
+    if (shareToken) {
+      loadSharedMenu();
+    }
+  }, [loadSharedMenu, shareToken]);
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('he-IL', {
@@ -89,17 +91,21 @@ export default function SharedMenuPage() {
 
   // Menu rows carry the DB primary key (`recipe_id`), but every recipe endpoint
   // is keyed by `telegram_id` — so the lookup uses the embedded summary's id.
+  const recipeRequest = useRef(0);
   const handleRecipeClick = async (telegramId?: number) => {
     if (!telegramId) {
       addNotification({ message: 'המתכון אינו זמין', type: 'error' });
       return;
     }
 
+    const request = ++recipeRequest.current;
     setLoadingRecipe(true);
 
     try {
-      setViewingRecipe(await RecipeService.fetchRecipe(telegramId));
+      const recipe = await RecipeService.fetchShared(telegramId, { 'X-Menu-Share': shareToken });
+      if (request === recipeRequest.current) setViewingRecipe(recipe);
     } catch (error: any) {
+      if (request !== recipeRequest.current) return;
       console.error('Error loading recipe:', error);
 
       let errorMessage = 'שגיאה בטעינת המתכון';
@@ -113,13 +119,13 @@ export default function SharedMenuPage() {
 
       addNotification({ message: errorMessage, type: 'error' });
     } finally {
-      setLoadingRecipe(false);
+      if (request === recipeRequest.current) setLoadingRecipe(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="flex flex-col justify-center items-center min-h-screen gap-4">
+      <div className="flex flex-col justify-center items-center h-full gap-4">
         <Spinner />
         <p className="text-center text-secondary-700 text-sm">
           {loadingMessage}
@@ -130,7 +136,7 @@ export default function SharedMenuPage() {
 
   if (error || !menu) {
     return (
-      <div className="flex flex-col justify-center items-center min-h-screen p-6">
+      <div className="flex flex-col justify-center items-center h-full p-6">
         <div className="text-6xl mb-4">🔒</div>
         <h2 className="text-2xl font-bold text-gray-800 mb-2">
           {error || 'תפריט לא נמצא'}
@@ -138,23 +144,24 @@ export default function SharedMenuPage() {
         <p className="text-gray-600">
           התפריט אינו זמין או שהקישור אינו תקף
         </p>
+        <button className="text-primary-900 underline py-3" onClick={loadSharedMenu}>ניסיון חוזר</button>
       </div>
     );
   }
 
   return (
-    <div className="h-[calc(100dvh-52px)] overflow-y-auto bg-gray-50">
-      <div className="max-w-4xl mx-auto p-6">
+    <div className="h-full overflow-y-auto bg-gray-50">
+      <div className={`${styles.surface} ${styles.arrive} max-w-4xl mx-auto p-3 sm:p-6`}>
         {/* Shared indicator */}
-      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
-        <p className="text-blue-700">
-          🔗 זהו תפריט משותף - אתה מוזמן לצפות ולהשתמש בו!
+      <div className="bg-primary-50 border border-primary-200 rounded-lg p-4 mb-6">
+        <p className="text-primary-900">
+          תפריט משותף לצפייה בלבד
         </p>
       </div>
 
       {/* Header */}
-      <div className="bg-white rounded-lg shadow-md p-6 mb-6">
-        <h1 className="text-3xl font-bold text-gray-800 mb-2">
+      <div className="bg-white rounded-2xl shadow-warm p-4 sm:p-6 mb-6">
+        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 mb-2">
           {menu.name}
         </h1>
         {menu.description && (
@@ -184,8 +191,8 @@ export default function SharedMenuPage() {
         </div>
 
         {menu.ai_reasoning && (
-          <div className="mt-4 p-3 bg-blue-50 rounded-md">
-            <p className="text-sm text-blue-700">
+          <div className="mt-4 p-3 bg-primary-50 rounded-md">
+            <p className="text-sm text-primary-900">
               <span className="font-semibold">💡 למה בחרנו ככה?</span>{' '}
               {menu.ai_reasoning}
             </p>
@@ -199,7 +206,7 @@ export default function SharedMenuPage() {
           {menu.meals.map((meal) => (
             <div
               key={meal.id}
-              className="bg-white rounded-lg shadow-md p-6"
+              className="bg-white rounded-2xl shadow-warm p-4 sm:p-6"
             >
               <h2 className="text-2xl font-bold text-gray-800 mb-4">
                 {meal.meal_type}
@@ -219,42 +226,7 @@ export default function SharedMenuPage() {
               <div className="space-y-4">
                 {meal.recipes && meal.recipes.length > 0 ? (
                   meal.recipes.map((mealRecipe) => (
-                    <div
-                      key={mealRecipe.id}
-                      onClick={() => handleRecipeClick(mealRecipe.recipe?.telegram_id)}
-                      className="flex items-start gap-4 p-4 bg-gray-50 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors"
-                    >
-                      {mealRecipe.recipe?.image_url && (
-                        <img
-                          src={mealRecipe.recipe.image_url}
-                          alt={mealRecipe.recipe?.title}
-                          className="w-20 h-20 object-cover rounded-md"
-                        />
-                      )}
-                      <div className="flex-1">
-                        <h3 className="text-lg font-semibold text-gray-800">
-                          {mealRecipe.recipe?.title || 'מתכון'}
-                        </h3>
-                        {mealRecipe.course_type && (
-                          <p className="text-sm text-gray-500">
-                            {mealRecipe.course_type}
-                          </p>
-                        )}
-                        {mealRecipe.ai_reason && (
-                          <p className="text-sm text-gray-600 mt-1">
-                            {mealRecipe.ai_reason}
-                          </p>
-                        )}
-                        <div className="flex gap-3 mt-2 text-xs text-gray-500">
-                          {mealRecipe.recipe?.cooking_time && (
-                            <span>⏱️ {mealRecipe.recipe.cooking_time} דק׳</span>
-                          )}
-                          {mealRecipe.recipe?.difficulty && (
-                            <span>📊 {mealRecipe.recipe.difficulty}</span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                    <MealCourseCard key={mealRecipe.id} course={mealRecipe} onOpenRecipe={handleRecipeClick} />
                   ))
                 ) : (
                   <p className="text-gray-500">
@@ -266,7 +238,7 @@ export default function SharedMenuPage() {
           ))}
         </div>
       ) : (
-        <div className="bg-white rounded-lg shadow-md p-6">
+        <div className="bg-white rounded-2xl shadow-warm p-4 sm:p-6">
           <p className="text-gray-500 text-center">
             אין ארוחות בתפריט זה
           </p>
@@ -278,9 +250,11 @@ export default function SharedMenuPage() {
       <Modal
         isOpen={!!viewingRecipe || loadingRecipe}
         onClose={() => {
+          recipeRequest.current++;
+          setLoadingRecipe(false);
           setViewingRecipe(null);
         }}
-        title={viewingRecipe?.title ?? undefined}
+        title="מתכון מהתפריט"
       >
         {loadingRecipe && (
           <div className="flex flex-col justify-center items-center p-8 gap-4">
@@ -292,12 +266,7 @@ export default function SharedMenuPage() {
         )}
 
         {viewingRecipe && !loadingRecipe && (
-          <RecipeDetails
-            recipe={viewingRecipe}
-            isEditing={false}
-            onEditStart={() => {}}
-            onEditEnd={() => {}}
-          />
+          <RecipeDisplay recipe={viewingRecipe} />
         )}
       </Modal>
     </div>

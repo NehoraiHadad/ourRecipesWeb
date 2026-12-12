@@ -1,38 +1,35 @@
 /**
  * POST /api/menus/generate-preview
  * Generate menu preview using AI (without saving)
- *
- * @note Authentication will be added in Phase 3
  */
+import { z } from 'zod';
 import { NextRequest } from 'next/server';
-import { generateMenuPreview, type MenuPreferences } from '@/lib/ai/menu';
+import { generateMenuPreview } from '@/lib/ai/menu';
 import { buildMenuPreview } from '@/lib/menus/menuPreview';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError, BadRequestError } from '@/lib/utils/api-errors';
+import { handleApiError, BadGatewayError, BadRequestError } from '@/lib/utils/api-errors';
 import { prisma } from '@/lib/prisma';
 import { PLANNABLE_RECIPE } from '@/lib/recipes/visibility';
 import { logger } from '@/lib/logger';
 
-/** The preview request body — `MenuPreferences` before validation. */
-type MenuPreviewInput = Partial<MenuPreferences> & Record<string, unknown>;
+const previewRequest = z.object({
+  name: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).optional(),
+  event_type: z.string().trim().max(100).optional(),
+  servings: z.number().int().min(1).max(50).default(4),
+  dietary_type: z.enum(['meat', 'dairy', 'pareve']).optional(),
+  meal_types: z.array(z.string().trim().min(1).max(100)).min(1).max(12),
+  special_requests: z.string().trim().max(2000).optional()
+});
 
 export async function POST(request: NextRequest) {
   try {
-    const body = ((await request.json().catch(() => null)) ?? {}) as MenuPreviewInput;
-
-    // Validate required fields
-    if (!body.name) {
-      throw BadRequestError('Menu name is required');
+    const parsed = previewRequest.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      throw BadRequestError('בדקו את שם התפריט, את הארוחות ואת מספר הסועדים (1 עד 50).');
     }
-
-    if (!Array.isArray(body.meal_types) || body.meal_types.length === 0) {
-      throw BadRequestError('At least one meal type is required');
-    }
-
-    logger.info(
-      { name: body.name, meals: body.meal_types },
-      'Menu preview request'
-    );
+    const preferences = parsed.data;
+    logger.info({ meals: preferences.meal_types.length }, 'Menu preview request');
 
     // Pre-check: Verify we have enough recipes
     const availableRecipes = await prisma.recipe.count({ where: PLANNABLE_RECIPE });
@@ -45,23 +42,12 @@ export async function POST(request: NextRequest) {
 
     logger.debug({ availableRecipes }, 'Recipe count check passed');
 
-    // Generate menu preview (may take 30-60 seconds)
-    const menuPlan = await generateMenuPreview({
-      name: body.name,
-      event_type: body.event_type,
-      servings: body.servings || 4,
-      dietary_type: body.dietary_type,
-      meal_types: body.meal_types,
-      special_requests: body.special_requests
-    });
-
-    return successResponse({
-      // The agent's plan carries bare recipe ids; the client contract is
-      // `MenuPreview` — the same tree a saved menu renders.
-      preview: await buildMenuPreview(menuPlan),
-      preferences: body  // Echo back for save endpoint
-    });
+    const menuPlan = await generateMenuPreview(preferences);
+    return successResponse({ preview: await buildMenuPreview(menuPlan), preferences });
   } catch (error) {
+    if (error instanceof Error && error.name === 'MenuPlanFormatError') {
+      return handleApiError(BadGatewayError(error.message));
+    }
     logger.error({ error }, 'Failed to generate menu preview');
     return handleApiError(error);
   }

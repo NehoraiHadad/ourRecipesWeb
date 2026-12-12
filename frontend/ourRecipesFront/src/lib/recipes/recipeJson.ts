@@ -11,6 +11,7 @@
  * messages; this module is its structured twin for the AI direction.
  */
 import { Type, type Schema } from '@google/genai';
+import { MAX_PREP_MINUTES } from '@/lib/recipes/parserFields';
 import { formatRecipeText } from '@/lib/recipes/recipeFormatter';
 import {
   DIFFICULTY_HE_TO_ENUM,
@@ -41,7 +42,7 @@ export const RECIPE_JSON_SCHEMA: Schema = {
     },
     preparation_time: {
       type: Type.INTEGER,
-      description: 'Total preparation time in minutes.'
+      description: 'Whole minutes until serving including waits and cooling, from 1 to 1440.'
     },
     difficulty: {
       type: Type.STRING,
@@ -50,7 +51,7 @@ export const RECIPE_JSON_SCHEMA: Schema = {
     },
     ingredients: {
       type: Type.ARRAY,
-      description: 'One ingredient per item: quantity, unit and name in Hebrew, e.g. "2 כוסות קמח".',
+      description: 'One ingredient per item: quantity and unit when known, plus the name in Hebrew, e.g. "2 כוסות קמח".',
       items: { type: Type.STRING }
     },
     instructions: {
@@ -67,17 +68,23 @@ export const RECIPE_JSON_SCHEMA: Schema = {
   required: ['title', 'categories', 'preparation_time', 'difficulty', 'ingredients', 'instructions']
 };
 
+// Channel fields are line-oriented. A newline inside a generated value must
+// never become a new label (e.g. a second preparation time) after rendering.
+function singleLine(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
 function asStringList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .filter((item): item is string => typeof item === 'string')
-    .map((item) => item.trim())
+    .map(singleLine)
     .filter(Boolean);
 }
 
 /** Models sometimes number steps anyway ("1. ...") — numbering is ours to add. */
 function stripStepNumbering(step: string): string {
-  return step.replace(/^\d+\s*[.)]\s*/, '');
+  return step.replace(/^\d+\s*[.)](?!\d)\s*/, '');
 }
 
 /**
@@ -95,23 +102,29 @@ export function parseRecipeJson(text: string): RecipeJson | null {
   if (typeof value !== 'object' || value === null) return null;
 
   const record = value as Record<string, unknown>;
-  const title = typeof record.title === 'string' ? record.title.trim() : '';
-  const ingredients = asStringList(record.ingredients);
+  const title = typeof record.title === 'string' ? singleLine(record.title) : '';
+  const ingredients = asStringList(record.ingredients).map(line => line.replace(/^[-•]\s*/, ''));
   const instructions = asStringList(record.instructions).map(stripStepNumbering);
-  if (!title || ingredients.length === 0 || instructions.length === 0) return null;
+  // Never silently drop a malformed ingredient or action from a partial result.
+  if (!title || !Array.isArray(record.ingredients) || !Array.isArray(record.instructions) ||
+      !ingredients.length || ingredients.length !== record.ingredients.length || ingredients.some(line => !line) ||
+      !instructions.length || instructions.length !== record.instructions.length || instructions.some(line => !line)) {
+    return null;
+  }
 
-  const preparationTime =
-    typeof record.preparation_time === 'number' && Number.isFinite(record.preparation_time)
-      ? Math.max(1, Math.round(record.preparation_time))
-      : undefined;
-  const difficulty =
-    typeof record.difficulty === 'string'
-      ? DIFFICULTY_HE_TO_ENUM[record.difficulty.trim()]
-      : undefined;
+  const preparationTime = record.preparation_time;
+  if (preparationTime !== undefined && (typeof preparationTime !== 'number' ||
+      !Number.isSafeInteger(preparationTime) || preparationTime < 1 || preparationTime > MAX_PREP_MINUTES)) {
+    return null;
+  }
+  const level = typeof record.difficulty === 'string' ? record.difficulty.trim() : '';
+  const difficulty = Object.prototype.hasOwnProperty.call(DIFFICULTY_HE_TO_ENUM, level)
+    ? DIFFICULTY_HE_TO_ENUM[level] : undefined;
+  const categories = asStringList(record.categories).flatMap(item => item.split(',').map(s => s.trim()).filter(Boolean));
 
   return {
     title,
-    categories: asStringList(record.categories).slice(0, MAX_CATEGORIES),
+    categories: Array.from(new Set(categories)).slice(0, MAX_CATEGORIES),
     ingredients,
     instructions,
     preparationTime,

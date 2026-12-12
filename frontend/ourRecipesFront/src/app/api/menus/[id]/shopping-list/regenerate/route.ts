@@ -47,13 +47,9 @@ export async function POST(
     if (!menu) throw NotFoundError('Menu not found');
     if (menu.user_id !== auth.session.sub) throw ForbiddenError('Access denied');
 
-    // Delete existing shopping list
-    await prisma.shoppingListItem.deleteMany({
-      where: { menu_id: menuId }
-    });
-
-    // Generate new shopping list from recipes
-    const shoppingList = await generateShoppingList(menuId);
+    const shoppingList = await prisma.$transaction(
+      tx => generateShoppingList(menuId, tx), { isolationLevel: 'Serializable' }
+    );
 
     logger.info(
       { menuId, itemsCreated: Object.values(shoppingList).flat().length },

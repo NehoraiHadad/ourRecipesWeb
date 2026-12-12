@@ -20,6 +20,8 @@ import { RECIPE_STATUS_ACTIVE, RECIPE_STATUS_ARCHIVED } from '@/lib/recipes/visi
 const VALID_STATUSES = [RECIPE_STATUS_ACTIVE, RECIPE_STATUS_ARCHIVED] as const;
 type RecipeStatus = typeof VALID_STATUSES[number];
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);

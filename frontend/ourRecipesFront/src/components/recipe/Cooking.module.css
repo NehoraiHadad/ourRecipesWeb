@@ -1,0 +1,20 @@
+/* Keep the reading position stable. Only the incoming line moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .step {
+    animation: step-in 210ms ease-out both;
+  }
+  .mark {
+    animation: mark-in 220ms ease-out both;
+  }
+  .progress {
+    transition: transform 230ms ease-out;
+  }
+  @keyframes step-in {
+    from { opacity: 0; transform: translateY(.35rem); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes mark-in {
+    from { stroke-dasharray: 20; stroke-dashoffset: 20; }
+    to { stroke-dasharray: 20; stroke-dashoffset: 0; }
+  }
+}

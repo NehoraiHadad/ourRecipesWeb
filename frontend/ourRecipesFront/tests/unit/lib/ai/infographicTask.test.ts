@@ -12,11 +12,8 @@ vi.mock('@/lib/ai/kie', () => ({
 }));
 
 vi.mock('@/lib/ai/media', () => ({
-  storeGeneratedImage: vi.fn()
-}));
-
-vi.mock('@/lib/recipes/image', () => ({
-  uploadRecipeImage: vi.fn()
+  storeGeneratedImage: vi.fn(),
+  storeGeneratedBytes: vi.fn()
 }));
 
 const generateContentMock = vi.fn();
@@ -28,13 +25,13 @@ vi.mock('@google/genai', () => ({
 
 import { createTask, pollTaskResult } from '@/lib/ai/kie';
 import { storeGeneratedImage } from '@/lib/ai/media';
-import { uploadRecipeImage } from '@/lib/recipes/image';
+import { storeGeneratedBytes } from '@/lib/ai/media';
 import { generateRecipeInfographic } from '@/lib/ai/infographicTask';
 
 const createTaskMock = vi.mocked(createTask);
 const pollTaskResultMock = vi.mocked(pollTaskResult);
 const storeGeneratedImageMock = vi.mocked(storeGeneratedImage);
-const uploadRecipeImageMock = vi.mocked(uploadRecipeImage);
+const storeGeneratedBytesMock = vi.mocked(storeGeneratedBytes);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -58,15 +55,35 @@ describe('generateRecipeInfographic', () => {
   it('falls back to direct Gemini and uploads its output to Blob when KIE fails', async () => {
     createTaskMock.mockRejectedValue(new Error('KIE createTask failed'));
     generateContentMock.mockResolvedValue({ data: 'QUJD' });
-    uploadRecipeImageMock.mockResolvedValue('https://blob.vercel-storage.com/recipes/infographic-fallback-abc.jpg');
+    storeGeneratedBytesMock.mockResolvedValue('https://blob.vercel-storage.com/recipes/infographic-fallback-abc.jpg');
 
     const url = await generateRecipeInfographic('כותרת: עוגה');
 
     expect(url).toBe('https://blob.vercel-storage.com/recipes/infographic-fallback-abc.jpg');
     expect(generateContentMock).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gemini-3-pro-image-preview' })
+      expect.objectContaining({
+        model: 'gemini-3-pro-image-preview',
+        contents: createTaskMock.mock.calls[0][1].prompt,
+        config: expect.objectContaining({ imageConfig: { aspectRatio: '2:3', imageSize: '2K' } })
+      })
     );
-    expect(uploadRecipeImageMock).toHaveBeenCalledWith(expect.any(Buffer), expect.stringContaining('infographic-fallback-'));
+    expect(storeGeneratedBytesMock).toHaveBeenCalledWith(expect.any(Buffer), expect.stringContaining('infographic-fallback-'), expect.any(Number));
+  });
+
+  it('skips a second paid request when a late failure leaves less than twenty seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      createTaskMock.mockResolvedValue({ taskId: 'T3' });
+      pollTaskResultMock.mockResolvedValue(['https://kie.ai/late.png']);
+      storeGeneratedImageMock.mockImplementationOnce(async () => {
+        vi.advanceTimersByTime(96_000);
+        throw new Error('late failure');
+      });
+      await expect(generateRecipeInfographic('כותרת: עוגה')).rejects.toThrow('late failure');
+      expect(generateContentMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('throws when both KIE and the Gemini fallback fail', async () => {

@@ -3,6 +3,7 @@
  * timeout via `withRetry`. Callers own prompts and response parsing.
  */
 import type { GenerateContentConfig, Schema } from '@google/genai';
+import { observeGemini } from './observe';
 import { getGemini } from './client';
 import { withRetry } from './retry';
 
@@ -13,13 +14,14 @@ export interface GenerateTextOptions {
 }
 
 export async function generateText({ model, prompt, config }: GenerateTextOptions): Promise<string> {
-  const response = await withRetry((signal) =>
+  const operation = config?.responseMimeType === 'application/json' ? 'json' : 'text';
+  const response = await observeGemini(operation, model, () => withRetry((signal) =>
     getGemini().models.generateContent({
       model,
       contents: prompt,
       config: { ...config, abortSignal: signal }
     })
-  );
+  ));
   return response.text ?? '';
 }
 

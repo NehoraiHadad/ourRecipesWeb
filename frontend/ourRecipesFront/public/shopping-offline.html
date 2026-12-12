@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>רשימת קניות במצב לא מקוון</title>
+<style>
+body{font:18px/1.5 system-ui,sans-serif;max-width:42rem;margin:auto;background:#f6f9f8;color:#1e3330;padding:1rem}
+body{overflow-wrap:anywhere}
+header{background:white;padding:1rem;border-radius:1rem}
+progress{width:100%;accent-color:#096958}
+#status{background:#fff4ce;border-radius:.75rem;padding:.8rem;color:#573c08}
+h1{font-size:1.5rem;margin:0}h2{font-size:1.1rem;color:#086459}
+label{display:flex;border-radius:.75rem;margin-bottom:.45rem;cursor:pointer;gap:.7rem;align-items:center;min-height:3.4rem;background:white;border-bottom:1px solid #dae4e2;padding:0 .7rem}
+input{flex-shrink:0;width:1.35rem;height:1.35rem;accent-color:#096958}input:checked+span{text-decoration:line-through}
+label:has(:checked){background:#e8f6f2}
+@media(prefers-reduced-motion:no-preference){label{transition:background-color 180ms}}
+button{margin-top:1rem;background:#096958;padding:.7rem;border-radius:.5rem;border:0;color:white;font:inherit}
+</style>
+<header>
+  <h1 id="title">רשימת קניות</h1>
+  <div id="count" role="status"></div>
+  <progress aria-label="פריטים בסל" hidden></progress>
+</header>
+<p role="status" id="status">אין חיבור לרשת. לא נמצאה רשימה שמורה בלשונית הזו.</p>
+<main></main>
+<button onclick="location.reload()">חיבור מחדש</button>
+<script>
+// No credentials or shopping data are stored in the service worker cache.
+const main = document.querySelector('main');
+const statusLine = document.querySelector('#status');
+function updateProgress() {
+  const total = main.querySelectorAll('input').length;
+  const checked = main.querySelectorAll('input:checked').length;
+  const bar = document.querySelector('progress');
+  bar.hidden = !total;
+  if (!total) return;
+  bar.max = total;
+  bar.value = checked;
+  document.querySelector('#count').textContent = total === checked ? 'כל הפריטים בסל!' : 'בסל · ' + checked + ' מתוך ' + total;
+}
+function showList() {
+  main.replaceChildren();
+  const saved = JSON.parse(sessionStorage.getItem('shopping:snapshot') || 'null');
+  const owner = localStorage.getItem('shopping:account');
+  if (!owner || saved?.owner !== owner || saved.menu !== Number(location.pathname.split('/')[2])) return;
+  document.querySelector('#title').textContent = saved.name || 'רשימת קניות';
+  statusLine.textContent = 'מצב לא מקוון. הסימונים נשמרים במכשיר ויסונכרנו אחרי החיבור.';
+  for (const [category, items] of Object.entries(saved.list)) {
+    const heading = document.createElement('h2');
+    heading.textContent = category;
+    main.append(heading);
+    for (const item of items) {
+      const label = document.createElement('label');
+      const checkbox = document.createElement('input');
+      const text = document.createElement('span');
+      checkbox.type = 'checkbox';
+      const key = 'shopping:v1:' + encodeURIComponent(owner) + ':' + saved.menu + ':' + item.id;
+      let pending;
+      try { pending = JSON.parse(localStorage.getItem(key) || 'null'); } catch { /* Ignore one corrupt intent. */ }
+      checkbox.checked = typeof pending?.checked === 'boolean' ? pending.checked : item.is_checked;
+      if (pending?.blocked || pending?.attempts >= 3) {
+        statusLine.textContent = 'מצב לא מקוון. חלק מהסימונים טרם נשמרו. בדקו את הסנכרון כשיחזור החיבור.';
+      }
+      text.textContent = [item.ingredient_name, item.quantity, item.notes].filter(Boolean).join(' · ');
+      checkbox.onchange = () => {
+        if (localStorage.getItem('shopping:account') !== owner) return location.reload();
+        try {
+          localStorage.setItem(key, JSON.stringify({checked:checkbox.checked,revision:crypto.randomUUID(),attempts:0}));
+        } catch {
+          checkbox.checked = !checkbox.checked;
+          statusLine.textContent = 'האחסון לא זמין והשינוי לא נשמר.';
+          return;
+        }
+        item.at_home = false;
+        item.is_checked = checkbox.checked;
+        updateProgress();
+        try { sessionStorage.setItem('shopping:snapshot', JSON.stringify(saved)); }
+        catch { /* The pending value is already durable. */ }
+      };
+      label.append(checkbox, text);
+      main.append(label);
+    }
+  }
+}
+try {
+  showList();
+  updateProgress();
+} catch {
+  main.replaceChildren();
+  statusLine.textContent = 'לא ניתן לפתוח את הרשימה המקומית. בדקו את החיבור ואת הרשאות האחסון.';
+}
+window.addEventListener('online', () => location.reload());
+window.addEventListener('storage', event => { if (!event.key || event.key === 'shopping:account') location.reload(); });
+</script>
+</html>

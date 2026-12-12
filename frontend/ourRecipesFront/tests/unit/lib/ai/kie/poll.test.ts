@@ -64,6 +64,15 @@ describe('pollTaskResult', () => {
     await expect(promise).rejects.toBeInstanceOf(KieTaskTimeoutError);
   });
 
+  it('bounds polling backoff and each HTTP request by the remaining budget', async () => {
+    getTaskMock.mockResolvedValue({ taskId: 'T1', model: 'm', state: 'waiting' });
+    const result = pollTaskResult('T1', { initialDelayMs: 10, timeoutMs: 50 });
+    const failure = expect(result).rejects.toBeInstanceOf(KieTaskTimeoutError);
+    await vi.advanceTimersByTimeAsync(50);
+    await failure;
+    expect(getTaskMock).toHaveBeenCalledExactlyOnceWith('T1', 40);
+  });
+
   it('propagates a KieApiError raised by getTask without retrying', async () => {
     const apiError = new Error('boom');
     getTaskMock.mockRejectedValueOnce(apiError);

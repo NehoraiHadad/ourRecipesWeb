@@ -16,6 +16,8 @@ import { parseMenuPlan, MENU_PLAN_SCHEMA } from '@/lib/ai/menu/schema';
 
 const PREFERENCES = { name: 'תפריט שבת', servings: 6, meal_types: ['ארוחת ערב'] };
 
+const observed = new Map([[5, 'צלי']]);
+
 const PLAN = {
   meals: [
     {
@@ -37,7 +39,7 @@ describe('finalizeMenuPlan', () => {
   it('asks KIE for JSON against the menu schema and returns the typed plan', async () => {
     vi.mocked(kieGeminiJson).mockResolvedValue(JSON.stringify(PLAN));
 
-    const plan = await finalizeMenuPlan(PREFERENCES, 'ארוחת ערב: מתכון 5');
+    const plan = await finalizeMenuPlan(PREFERENCES, 'ארוחת ערב: מתכון 5', observed);
 
     expect(plan).toEqual(PLAN);
     expect(vi.mocked(kieGeminiJson).mock.calls[0][0].schema).toBe(MENU_PLAN_SCHEMA);
@@ -48,14 +50,49 @@ describe('finalizeMenuPlan', () => {
     vi.mocked(kieGeminiJson).mockRejectedValue(new Error('KIE down'));
     vi.mocked(generateJson).mockResolvedValue(JSON.stringify(PLAN));
 
-    const plan = await finalizeMenuPlan(PREFERENCES, 'ארוחת ערב: מתכון 5');
+    const plan = await finalizeMenuPlan(PREFERENCES, 'ארוחת ערב: מתכון 5', observed);
 
     expect(plan).toEqual(PLAN);
     expect(vi.mocked(generateJson).mock.calls[0][0].schema).toBe(MENU_PLAN_SCHEMA);
   });
 
+  it('uses the reviewed selection even if the summary loses IDs and refuses to drop courses', async () => {
+    vi.mocked(kieGeminiJson).mockResolvedValue(JSON.stringify(PLAN));
+    expect(await finalizeMenuPlan(PREFERENCES, 'צלי חגיגי', observed, [[5]])).toEqual(PLAN);
+    const candidates = new Map([[5, 'צלי'], [7, 'סלט']]);
+    await expect(finalizeMenuPlan(PREFERENCES, 'צלי וסלט', candidates, [[5, 7]]))
+      .rejects.toBeInstanceOf(MenuPlanFormatError);
+  });
+
+  it('rejects a guessed id or a guest count without paying for a conversion', async () => {
+    await expect(finalizeMenuPlan(PREFERENCES, '5 סועדים, #11', observed))
+      .rejects.toBeInstanceOf(MenuPlanFormatError);
+    expect(kieGeminiJson).not.toHaveBeenCalled();
+  });
+
+  it('keeps only selected candidates and preserves the preview order', async () => {
+    vi.mocked(kieGeminiJson).mockResolvedValue(JSON.stringify({
+      ...PLAN, meals: [{ ...PLAN.meals[0], meal_order: -1 }]
+    }));
+    const candidates = new Map([[5, 'צלי'], [7, 'סלט']]);
+    const plan = await finalizeMenuPlan(PREFERENCES, '#5 | צלי | עיקרית | לסעודת הערב', candidates);
+    expect(plan).toEqual(PLAN);
+    expect(vi.mocked(kieGeminiJson).mock.calls[0][0].prompt).not.toContain('סלט');
+  });
+
+  it.each([
+    { ...PLAN.meals[0], meal_type: 'ארוחת בוקר' },
+    { ...PLAN.meals[0], recipes: [...PLAN.meals[0].recipes, ...PLAN.meals[0].recipes] },
+    { ...PLAN.meals[0], recipes: [{ ...PLAN.meals[0].recipes[0], recipe_id: 5.1 }] },
+    { ...PLAN.meals[0], recipes: [{ ...PLAN.meals[0].recipes[0], recipe_id: 12 }] },
+    { ...PLAN.meals[0], recipes: [{ ...PLAN.meals[0].recipes[0], ai_reason: 'generic reason' }] }
+  ])('rejects meal drift, repeats and unsupported IDs or reasons (%#)', async meal => {
+    vi.mocked(kieGeminiJson).mockResolvedValue(JSON.stringify({ ...PLAN, meals: [meal] }));
+    await expect(finalizeMenuPlan(PREFERENCES, '#5', observed)).rejects.toBeInstanceOf(MenuPlanFormatError);
+  });
+
   it('refuses to call the model when the agent produced nothing', async () => {
-    await expect(finalizeMenuPlan(PREFERENCES, '   ')).rejects.toBeInstanceOf(MenuPlanFormatError);
+    await expect(finalizeMenuPlan(PREFERENCES, '   ', observed)).rejects.toBeInstanceOf(MenuPlanFormatError);
     expect(kieGeminiJson).not.toHaveBeenCalled();
     expect(generateJson).not.toHaveBeenCalled();
   });
@@ -63,7 +100,7 @@ describe('finalizeMenuPlan', () => {
   it('throws on an answer that is not JSON — no regex rescue', async () => {
     vi.mocked(kieGeminiJson).mockResolvedValue('הנה התפריט: { meals: ... }');
 
-    await expect(finalizeMenuPlan(PREFERENCES, 'סיכום')).rejects.toBeInstanceOf(
+    await expect(finalizeMenuPlan(PREFERENCES, 'מתכון 5', observed)).rejects.toBeInstanceOf(
       MenuPlanFormatError
     );
   });
@@ -71,7 +108,7 @@ describe('finalizeMenuPlan', () => {
   it('throws when the JSON parses but fails validation', async () => {
     vi.mocked(kieGeminiJson).mockResolvedValue(JSON.stringify({ meals: [], reasoning: 'ריק' }));
 
-    await expect(finalizeMenuPlan(PREFERENCES, 'סיכום')).rejects.toBeInstanceOf(
+    await expect(finalizeMenuPlan(PREFERENCES, 'מתכון 5', observed)).rejects.toBeInstanceOf(
       MenuPlanFormatError
     );
   });

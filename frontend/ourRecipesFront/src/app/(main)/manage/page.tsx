@@ -18,7 +18,7 @@ export default function ManagePage() {
 
   if (isLoading) {
     return (
-      <div className="h-[100dvh] flex items-center justify-center">
+      <div className="h-full flex items-center justify-center">
         <Spinner message="מאמת הרשאות..." />
       </div>
     );
@@ -26,20 +26,20 @@ export default function ManagePage() {
 
   if (!isAuthenticated || !canEdit) {
     return (
-      <div className="h-[100dvh] flex items-center justify-center">
+      <div className="h-full flex items-center justify-center">
         <Spinner message="חוזר לדף הבית..." />
       </div>
     );
   }
 
   return (
-    <main className="flex flex-col h-[calc(100dvh-52px)]">
+    <div className="flex flex-col h-full">
       <div className="p-4 border-b bg-white">
         <h1 className="text-xl font-bold">ניהול מתכונים</h1>
       </div>
       <div className="flex-1 overflow-hidden">
         <RecipeManagement />
       </div>
-    </main>
+    </div>
   );
 }

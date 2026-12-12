@@ -24,10 +24,10 @@ export function FeatureAnnouncementProvider({ children }: { children: React.Reac
 
   // Load shown features from localStorage on mount
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      setShownFeatures(JSON.parse(saved));
-    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
+      if (Array.isArray(saved)) setShownFeatures(saved);
+    } catch { /* Continue with session defaults. */ }
   }, []);
 
   const showFeature = useCallback((feature: Feature) => {
@@ -36,15 +36,15 @@ export function FeatureAnnouncementProvider({ children }: { children: React.Reac
     }
   }, [shownFeatures]);
 
-  const handleFeatureClosed = () => {
+  const handleFeatureClosed = useCallback(() => {
     if (currentFeature) {
       // Mark feature as shown
       const updatedFeatures = [...shownFeatures, currentFeature.id];
       setShownFeatures(updatedFeatures);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedFeatures));
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedFeatures)); } catch { /* session only */ }
       setCurrentFeature(null);
     }
-  };
+  }, [currentFeature, shownFeatures]);
 
   const hasSeenFeature = (featureId: string): boolean => {
     return shownFeatures.includes(featureId);
@@ -55,6 +55,7 @@ export function FeatureAnnouncementProvider({ children }: { children: React.Reac
       {children}
       {currentFeature && (
         <FeatureAnnouncement
+          key={currentFeature.id}
           title={currentFeature.title}
           description={currentFeature.description}
           onClose={handleFeatureClosed}

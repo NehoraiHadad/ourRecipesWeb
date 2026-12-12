@@ -15,9 +15,10 @@ export function Typography({ children, variant = 'body', className }: Typography
     body: 'text-base'
   }
 
+  const Element = variant === 'body' ? 'div' : variant
   return (
-    <div className={cn(styles[variant], className)}>
+    <Element className={cn(styles[variant], className)}>
       {children}
-    </div>
+    </Element>
   )
 }

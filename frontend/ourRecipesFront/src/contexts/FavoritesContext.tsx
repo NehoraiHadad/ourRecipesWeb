@@ -1,8 +1,11 @@
 'use client';
+import { useAuthContext } from '@/context/AuthContext';
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 
 interface FavoritesContextType {
   favorites: number[]; // telegram_ids
+  hasLegacy: boolean;
+  importFavorites: () => void;
   toggleFavorite: (telegramId: number) => void;
   isFavorite: (telegramId: number) => boolean;
   setFavorites: (favorites: number[] | ((prev: number[]) => number[])) => void;
@@ -10,62 +13,46 @@ interface FavoritesContextType {
 
 const FavoritesContext = createContext<FavoritesContextType | undefined>(undefined);
 
+const EMPTY_IDS: number[] = [];
 const STORAGE_KEY = 'favorite-recipes';
 
 export function FavoritesProvider({ children }: { children: ReactNode }) {
-  // Initialize state as empty array - will be populated from localStorage in useEffect
-  const [favorites, setFavoritesState] = useState<number[]>([]);
-  // Track if we've loaded from localStorage to prevent overwriting it before load
-  const [isInitialized, setIsInitialized] = useState(false);
+  const { authState } = useAuthContext();
+  const key = authState.user ? `${STORAGE_KEY}:${authState.user.id}` : null;
+  const [favorites, setFavorites] = useState<number[]>([]);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [legacy, setLegacy] = useState<number[]>([]);
 
-  // Load favorites from localStorage on mount (client-side only)
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const savedFavorites = localStorage.getItem(STORAGE_KEY);
-      console.log('🔑 Loading favorites from localStorage:', savedFavorites);
-      if (savedFavorites) {
-        try {
-          const parsed = JSON.parse(savedFavorites);
-          console.log('✅ Parsed favorites:', parsed);
-          setFavoritesState(parsed);
-        } catch (error) {
-          console.error('❌ Error parsing favorites from localStorage:', error);
-        }
-      } else {
-        console.log('ℹ️ No favorites in localStorage');
-      }
-      // Mark as initialized after loading from localStorage
-      setIsInitialized(true);
+    function load(name: string): number[] {
+      try {
+        const ids: unknown = JSON.parse(localStorage.getItem(name) ?? '[]');
+        return Array.isArray(ids) ? ids.filter(Number.isSafeInteger) : [];
+      } catch { return []; }
     }
-  }, []); // Run only once on mount
+    setFavorites(key ? load(key) : []);
+    setLegacy(key ? load(STORAGE_KEY) : []);
+    setLoadedKey(key);
+  }, [key]);
 
-  // Sync favorites to localStorage whenever they change (but only after initialization)
   useEffect(() => {
-    // Only sync to localStorage after we've loaded from it
-    if (typeof window !== 'undefined' && isInitialized) {
-      console.log('💾 Syncing favorites to localStorage:', favorites);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(favorites));
+    if (key && key === loadedKey) {
+      try { localStorage.setItem(key, JSON.stringify(favorites)); } catch { /* session only */ }
     }
-  }, [favorites, isInitialized]);
+  }, [favorites, key, loadedKey]);
 
-  // Wrapper for setFavorites that works with both direct values and updater functions
-  const setFavorites = (value: number[] | ((prev: number[]) => number[])) => {
-    setFavoritesState(value);
+  const importFavorites = () => {
+    if (!key || key !== loadedKey) return;
+    const updated = Array.from(new Set([...favorites, ...legacy]));
+    try {
+      localStorage.setItem(key, JSON.stringify(updated));
+      localStorage.removeItem(STORAGE_KEY);
+      setLegacy([]);
+      setFavorites(updated);
+    } catch { /* Leave legacy data intact if storage is full. */ }
   };
-
-  const toggleFavorite = (telegramId: number) => {
-    setFavorites(prev => {
-      const updated = prev.includes(telegramId)
-        ? prev.filter(id => id !== telegramId)
-        : [...prev, telegramId];
-
-      console.log(prev.includes(telegramId) ? `💔 Removing recipe ${telegramId} from favorites` : `❤️ Adding recipe ${telegramId} to favorites`);
-      console.log('Updated favorites:', updated);
-
-      // localStorage sync happens automatically via useEffect
-      return updated;
-    });
-  };
+  const toggleFavorite = (id: number) => setFavorites(prev =>
+    prev.includes(id) ? prev.filter(value => value !== id) : [...prev, id]);
 
   const isFavorite = (telegramId: number): boolean => {
     return favorites.includes(telegramId);
@@ -73,7 +60,9 @@ export function FavoritesProvider({ children }: { children: ReactNode }) {
 
   return (
     <FavoritesContext.Provider value={{ 
-      favorites, 
+      favorites: key === loadedKey ? favorites : EMPTY_IDS,
+      hasLegacy: legacy.length > 0,
+      importFavorites,
       toggleFavorite, 
       isFavorite,
       setFavorites 

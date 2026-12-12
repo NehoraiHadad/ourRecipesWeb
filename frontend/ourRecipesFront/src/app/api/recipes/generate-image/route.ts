@@ -7,7 +7,9 @@
 import { NextRequest } from 'next/server';
 import { generateRecipeImage } from '@/lib/services/aiService';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError, BadRequestError } from '@/lib/utils/api-errors';
+import { handleApiError } from '@/lib/utils/api-errors';
+import { parseBody } from '@/lib/utils/api-validation';
+import { imageRecipeText } from '@/lib/ai/imagePrompts';
 import { logger } from '@/lib/logger';
 
 const log = logger.child({ context: 'api/recipes/generate-image:POST' });
@@ -17,15 +19,12 @@ export const maxDuration = 120;
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await parseBody<{ recipeContent?: unknown }>(request);
+    const recipeContent = imageRecipeText(body?.recipeContent);
 
-    if (!body.recipeContent) {
-      throw BadRequestError('recipeContent is required');
-    }
+    log.debug({ contentLength: recipeContent.length }, 'Generating recipe image');
 
-    log.debug({ contentLength: body.recipeContent.length }, 'Generating recipe image');
-
-    const imageUrl = await generateRecipeImage(body.recipeContent);
+    const imageUrl = await generateRecipeImage(recipeContent);
 
     log.info('Recipe image generated successfully');
 

@@ -215,3 +215,24 @@ describe('optimizeRecipeSteps', () => {
     expect(await optimizeRecipeSteps('recipe text')).toBeNull();
   });
 });
+
+describe('Recipe output quality', () => {
+  it('does not return a 45-minute recipe for a quick meal', async () => {
+    kieChatTextMock.mockResolvedValue(RECIPE_JSON);
+    await expect(generateRecipeSuggestion({ quickPrep: true })).rejects.toMatchObject({ statusCode: 502 });
+  });
+
+  it('accepts exactly 30 minutes for quick prep', async () => {
+    kieChatTextMock.mockResolvedValue(RECIPE_JSON.replace('"preparation_time":45','"preparation_time":30'));
+    await expect(generateRecipeSuggestion({ quickPrep: true })).resolves.toContain('זמן הכנה: 30 דקות');
+  });
+
+  it.each([
+    { preparation_time: 0 }, { preparation_time: 1441 }, { preparation_time: 1.5 },
+    { ingredients: ['ביצה', null] }, { instructions: ['1.'] }, { instructions: ['Mix well'] },
+    { difficulty: 'constructor' }, { categories: [] }
+  ])('rejects incomplete or invalid channel text %o', async fields => {
+    kieChatTextMock.mockResolvedValue(JSON.stringify({ ...JSON.parse(RECIPE_JSON), ...fields }));
+    await expect(reformatRecipe('מקור')).rejects.toThrow(/invalid recipe/);
+  });
+});

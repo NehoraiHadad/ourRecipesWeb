@@ -67,7 +67,7 @@ export const OPTIMIZED_STEPS_SCHEMA: Schema = {
                 },
                 dependencies: {
                   type: Type.ARRAY,
-                  description: 'Names of steps that must finish first (may be empty).',
+                  description: 'Exact names of earlier groups that must finish first (may be empty).',
                   items: { type: Type.STRING }
                 }
               },
@@ -134,14 +134,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * with a STRING schema, so accept finite numbers and normalise them; anything
  * else (null, object, empty string) fails the shape.
  */
-function asTimeString(value: unknown): string | null {
-  if (typeof value === 'string' && value.trim() !== '') return value.trim();
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return null;
+function asTimeString(value: unknown, kind: 'minutes' | 'hours' | 'savings' = 'minutes'): string | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const text = String(value).trim();
+  const format = kind === 'hours' ? /^\d+(?:\.\d+)?$/ : /^\d+$/;
+  if (!format.test(text)) return null;
+  const amount = Number(text);
+  if (amount > Number.MAX_SAFE_INTEGER || (amount === 0 && kind !== 'savings')) return null;
+  return String(amount);
 }
 
 function asNonEmptyString(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() !== '' ? value : null;
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
 function parseStep(value: unknown): OptimizedStep | null {
@@ -153,9 +157,12 @@ function parseStep(value: unknown): OptimizedStep | null {
 
   const rawDependencies = value.dependencies;
   if (rawDependencies !== undefined && !Array.isArray(rawDependencies)) return null;
-  const dependencies = (rawDependencies ?? []).filter(
-    (dependency): dependency is string => typeof dependency === 'string'
-  );
+  const dependencies: string[] = [];
+  for (const item of rawDependencies ?? []) {
+    const name = asNonEmptyString(item);
+    if (!name) return null;
+    if (!dependencies.includes(name)) dependencies.push(name);
+  }
 
   return { description, estimated_time: estimatedTime, dependencies };
 }
@@ -164,7 +171,7 @@ function parseGroup(value: unknown): OptimizedStepGroup | null {
   if (!isRecord(value)) return null;
 
   const stepGroup = asNonEmptyString(value.step_group);
-  if (stepGroup === null || !Array.isArray(value.parallel_steps)) return null;
+  if (stepGroup === null || !Array.isArray(value.parallel_steps) || !value.parallel_steps.length) return null;
 
   const parallelSteps: OptimizedStep[] = [];
   for (const rawStep of value.parallel_steps) {
@@ -180,7 +187,7 @@ function parsePrepAheadStep(value: unknown): PrepAheadStep | null {
   if (!isRecord(value)) return null;
 
   const description = asNonEmptyString(value.description);
-  const maxPrepTime = asTimeString(value.max_prep_time);
+  const maxPrepTime = asTimeString(value.max_prep_time, 'hours');
   if (description === null || maxPrepTime === null) return null;
 
   return { description, max_prep_time: maxPrepTime };
@@ -198,9 +205,20 @@ export function parseOptimizedSteps(value: unknown): OptimizedSteps | null {
   if (!Array.isArray(value.optimized_steps)) return null;
 
   const optimizedSteps: OptimizedStepGroup[] = [];
+  const available = new Set<string>();
+  let minimumMinutes = 0;
   for (const rawGroup of value.optimized_steps) {
     const group = parseGroup(rawGroup);
     if (group === null) return null;
+    let duration = 0;
+    for (const step of group.parallel_steps) {
+      if (step.dependencies.some(dep => !available.has(dep))) return null;
+      // Older provider answers reference earlier step descriptions.
+      available.add(step.description);
+      duration = Math.max(duration, Number(step.estimated_time));
+    }
+    available.add(group.step_group);
+    minimumMinutes += duration;
     optimizedSteps.push(group);
   }
   // An "optimization" with no steps at all is a non-answer.
@@ -220,16 +238,18 @@ export function parseOptimizedSteps(value: unknown): OptimizedSteps | null {
 
   const totalSequential = asTimeString(value.total_sequential_time);
   const totalOptimized = asTimeString(value.total_optimized_time);
-  const timeSaved = asTimeString(value.time_saved);
+  const timeSaved = asTimeString(value.time_saved, 'savings');
   if (totalSequential === null || totalOptimized === null || timeSaved === null) {
     return null;
   }
+
+  if (Number(totalOptimized) < minimumMinutes || Number(totalOptimized) > Number(totalSequential)) return null;
 
   return {
     optimized_steps: optimizedSteps,
     prep_ahead_steps: prepAheadSteps,
     total_sequential_time: totalSequential,
     total_optimized_time: totalOptimized,
-    time_saved: timeSaved
+    time_saved: String(Number(totalSequential) - Number(totalOptimized))
   };
 }

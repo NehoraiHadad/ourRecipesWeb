@@ -3,6 +3,7 @@ import { Place } from '@/components/place/types';
 /** All a share link needs — satisfied by `SerializedRecipe` and by list rows. */
 interface ShareableRecipe {
   telegram_id: number;
+  shareProof?: string;
   title: string | null;
 }
 
@@ -69,7 +70,9 @@ const copyToClipboard = async (text: string) => {
 
 export const shareRecipe = (recipe: ShareableRecipe) => {
   // יצירת קישור למתכון - שימוש ב-telegram_id כדי שהלינק יהיה יציב
-  const recipeUrl = `${window.location.origin}/r/${recipe.telegram_id}`;
+  const recipeUrl = recipe.shareProof
+    ? `${window.location.origin}/recipe/${recipe.telegram_id}#share=${recipe.shareProof}`
+    : `${window.location.origin}/r/${recipe.telegram_id}`;
   const shareText = `🍳 ${recipe.title}\n\n${recipeUrl}`;
 
   if (navigator.share) {

@@ -87,3 +87,14 @@ describe('recipeJsonToChannelText', () => {
     expect(parsed.instructions).not.toContain('להשרות את האורז');
   });
 });
+
+it('keeps provider newlines inside fields and preserves decimal values in steps', () => {
+  const recipe = parseRecipeJson(JSON.stringify({
+    ...JSON.parse(FULL_JSON), categories: ['סלט', 'סלט, ירקות'],
+    instructions: ['1.5 כוסות מים', 'בוחשים\nזמן הכנה: 99 דקות']
+  }))!;
+  const parsed = parseRecipeMessage(recipeJsonToChannelText(recipe));
+  expect(parsed.preparationTime).toBe(25);
+  expect(parsed.instructions).toContain('1.5 כוסות מים');
+  expect(parsed.categories).toEqual(['סלט', 'ירקות']);
+});

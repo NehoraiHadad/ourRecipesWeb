@@ -1,4 +1,5 @@
 'use client'
+import { useAuthContext } from '@/context/AuthContext';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 
 interface ViewedRecipe {
@@ -22,16 +23,18 @@ const RecipeHistoryContext = createContext<RecipeHistoryContextType | undefined>
 export function RecipeHistoryProvider({ children }: { children: React.ReactNode }) {
   const [recentlyViewed, setRecentlyViewed] = useState<ViewedRecipe[]>([]);
 
-  // Load data from localStorage on mount
+  const { authState } = useAuthContext();
+  const key = authState.user ? `${STORAGE_KEY}:${authState.user.id}` : null;
   useEffect(() => {
-    const savedRecents = localStorage.getItem(STORAGE_KEY);
-    if (savedRecents) {
-      setRecentlyViewed(JSON.parse(savedRecents));
-    }
-  }, []);
+    try {
+      const saved = key ? JSON.parse(localStorage.getItem(key) ?? '[]') : [];
+      setRecentlyViewed(Array.isArray(saved) ? saved : []);
+    } catch { setRecentlyViewed([]); }
+  }, [key]);
 
   // Add a recipe to recently viewed
   const addToRecentlyViewed = useCallback((recipe: { id: number; title: string }) => {
+    if (!key) return;
     setRecentlyViewed(prev => {
       // Check if the recipe is already at the top of the list
       if (prev[0]?.id === recipe.id) {
@@ -52,26 +55,27 @@ export function RecipeHistoryProvider({ children }: { children: React.ReactNode 
       const updated = [newRecent, ...filtered].slice(0, MAX_RECENT_RECIPES);
       
       // Save to localStorage
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      try { localStorage.setItem(key, JSON.stringify(updated)); } catch { /* session only */ }
       
       return updated;
     });
-  }, []);
+  }, [key]);
 
   // Remove a recipe from history
   const removeFromHistory = useCallback((telegramId: number) => {
+    if (!key) return;
     setRecentlyViewed(prev => {
       const updated = prev.filter(r => r.id !== telegramId);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      try { localStorage.setItem(key, JSON.stringify(updated)); } catch { /* session only */ }
       return updated;
     });
-  }, []);
+  }, [key]);
 
   // Clear entire history
   const clearHistory = useCallback(() => {
     setRecentlyViewed([]);
-    localStorage.removeItem(STORAGE_KEY);
-  }, []);
+    try { if (key) localStorage.removeItem(key); } catch { /* Session only. */ }
+  }, [key]);
 
   return (
     <RecipeHistoryContext.Provider

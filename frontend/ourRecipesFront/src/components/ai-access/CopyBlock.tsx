@@ -1,43 +1,39 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-/**
- * LTR code block with a copy button, for connection snippets on the `/ai`
- * page. `<המפתח>` placeholders are copied as-is — the reader pastes the key
- * they received privately.
- */
 export function CopyBlock({ label, text }: { label?: string; text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<'ready' | 'copied' | 'manual'>('ready');
+  const code = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (status !== 'copied') return;
+    const timer = setTimeout(() => setStatus('ready'), 2500);
+    return () => clearTimeout(timer);
+  }, [status]);
 
-  const copy = async () => {
+  async function copy() {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setStatus('copied');
     } catch {
-      // Clipboard unavailable (old browser / no permission) — user can select manually.
+      code.current?.focus();
+      if (code.current) window.getSelection()?.selectAllChildren(code.current);
+      setStatus('manual');
     }
-  };
+  }
 
   return (
-    <div className="my-2">
-      {label && <div className="text-sm text-secondary-600 mb-1">{label}</div>}
-      <div className="relative group">
-        <pre
-          dir="ltr"
-          className="bg-secondary-900 text-secondary-50 text-xs sm:text-sm rounded-lg p-3 pr-3 pl-16 overflow-x-auto whitespace-pre-wrap break-all"
-        >
-          {text}
-        </pre>
-        <button
-          type="button"
-          onClick={copy}
-          className="absolute top-2 left-2 text-xs bg-secondary-700 hover:bg-secondary-600 text-white rounded px-2 py-1 transition-colors"
-        >
-          {copied ? 'הועתק ✓' : 'העתקה'}
+    <div className="my-3 rounded-xl overflow-hidden bg-secondary-900 text-white">
+      <div className="flex items-center justify-between gap-3 bg-secondary-800 px-3 py-1 text-sm">
+        <span role="status">{status === 'manual' ? 'יש להעתיק ידנית את הטקסט המסומן' :
+          status === 'copied' ? 'הועתק ללוח' : label || 'הגדרות חיבור'}</span>
+        <button type="button" onClick={copy}
+          className="min-h-11 px-3 rounded-lg font-medium text-primary-100 hover:bg-secondary-700 focus-visible:ring-2">
+          {status === 'copied' ? '✓ הועתק' : 'העתקה'}
         </button>
       </div>
+      <pre tabIndex={0} dir="ltr" ref={code}
+        className="p-4 text-left text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] select-all">{text}</pre>
     </div>
   );
 }

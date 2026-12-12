@@ -21,6 +21,7 @@ export type { StructuredIngredient };
 export type DifficultyValue = 'easy' | 'medium' | 'hard';
 
 export interface SerializedRecipe {
+  shareProof?: string;
   id: number;
   telegram_id: number;
   title: string | null;

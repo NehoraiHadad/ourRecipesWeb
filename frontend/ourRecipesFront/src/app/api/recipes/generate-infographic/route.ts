@@ -12,15 +12,12 @@ import { NextRequest } from 'next/server';
 import { requireAuth, authErrorResponse } from '@/lib/auth';
 import { generateRecipeInfographic } from '@/lib/services/aiService';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError, BadRequestError } from '@/lib/utils/api-errors';
+import { handleApiError } from '@/lib/utils/api-errors';
 import { parseBody } from '@/lib/utils/api-validation';
+import { imageRecipeText } from '@/lib/ai/imagePrompts';
 import { logger } from '@/lib/logger';
 
 const log = logger.child({ context: 'api/recipes/generate-infographic:POST' });
-
-interface GenerateInfographicBody {
-  recipeContent?: string;
-}
 
 /** KIE task creation + polling (plus a possible Gemini fallback) can be slow. */
 export const maxDuration = 120;
@@ -30,14 +27,12 @@ export async function POST(request: NextRequest) {
     const auth = await requireAuth(request);
     if (!auth.ok) return authErrorResponse(auth);
 
-    const body = await parseBody<GenerateInfographicBody>(request);
-    if (!body?.recipeContent) {
-      throw BadRequestError('No recipe content provided');
-    }
+    const body = await parseBody<{ recipeContent?: unknown }>(request);
+    const recipeContent = imageRecipeText(body?.recipeContent);
 
-    log.debug({ contentLength: body.recipeContent.length }, 'Generating recipe infographic');
+    log.debug({ contentLength: recipeContent.length }, 'Generating recipe infographic');
 
-    const imageUrl = await generateRecipeInfographic(body.recipeContent);
+    const imageUrl = await generateRecipeInfographic(recipeContent);
 
     log.info('Recipe infographic generated successfully');
 

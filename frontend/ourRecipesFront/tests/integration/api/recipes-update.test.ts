@@ -171,3 +171,25 @@ describe('PUT /api/recipes/:telegram_id', () => {
     expect(commitArgs.data.image_url).toBe('https://blob.example/new.jpg');
   });
 });
+
+it('rejects stale revisions without snapshotting or overwriting', async () => {
+  prismaMock.recipe.findFirst.mockResolvedValue(existingRecipe({ updated_at: new Date() }) as any);
+  const response = await PUT(putRequest({ newText: NEW_TEXT, expectedUpdatedAt: null }), {
+    params: { telegram_id: '555' }
+  });
+  expect(response.status).toBe(409);
+  expect(prismaMock.recipe.update).not.toHaveBeenCalled();
+  expect(prismaMock.recipeVersion.create).not.toHaveBeenCalled();
+});
+
+it('accepts an unchanged reviewed version only on explicit confirmation', async () => {
+  const original = existingRecipe({ needs_review: true });
+  prismaMock.recipe.findFirst.mockResolvedValue(original as any);
+  prismaMock.recipe.update.mockResolvedValue({ ...original, needs_review: false } as any);
+  const response = await PUT(putRequest({ newText: original.raw_content, resolveReview: true }), {
+    params: { telegram_id: '555' }
+  });
+  expect(response.status).toBe(200);
+  expect(prismaMock.recipe.update.mock.calls[0][0].data).toEqual({ needs_review: false });
+  expect(prismaMock.recipeVersion.create).not.toHaveBeenCalled();
+});

@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { useAuthContext } from "@/context/AuthContext";
+import { useNotification } from "@/context/NotificationContext";
+import { authService } from "@/services/authService";
+import styles from "@/components/discovery.module.css";
 import GuestLogin from "../../../components/GuestLogin";
 import TelegramLoginWidget from "../../../components/TelegramLoginWidget";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
@@ -9,6 +15,33 @@ import  Modal  from "@/components/Modal";
 
 const Page = () => {
   const [showTerms, setShowTerms] = useState(false);
+
+  const router = useRouter();
+  const { setAuthState } = useAuthContext();
+  const { addNotification } = useNotification();
+  const [pending, setPending] = useState<'guest' | 'telegram' | null>(null);
+  const [failure, setFailure] = useState('');
+  const signingIn = useRef(false);
+
+  // A single in-flight login prevents two asynchronous callbacks from changing
+  // accounts. A failed POST is only retried through an explicit user action.
+  async function login(telegram?: Record<string, unknown>) {
+    if (signingIn.current) return;
+    signingIn.current = true;
+    setPending(telegram ? 'telegram' : 'guest');
+    setFailure('');
+    try {
+      const result = await authService.login(telegram ?? { guestName: 'Guest' });
+      if (!result.login || !result.user) throw new Error('Missing login session');
+      setAuthState({ isAuthenticated: true, canEdit: result.canEdit, isLoading: false, user: result.user, error: null });
+      if (result.message) addNotification({ type: 'info', message: result.message });
+      router.replace('/');
+    } catch {
+      signingIn.current = false;
+      setPending(null);
+      setFailure('הכניסה לא הושלמה. בדקו את החיבור ונסו שוב.');
+    }
+  }
 
   const termsContent = [
     {
@@ -45,72 +78,44 @@ const Page = () => {
 
   return (
     <>
-      <div className="w-full space-y-6">
-        <div className="text-center space-y-2 mb-8">
-          <Typography 
-            variant="h1" 
-            className="font-savyon text-4xl text-primary-600"
-          >
+      <div className={styles.reveal + ' w-full space-y-4'}>
+        <div className="text-center space-y-2">
+          <Image src="/home-image.png" width={100} height={100} alt="" priority
+            className={styles.illustration + ' mx-auto'} />
+          <Typography variant="h1" className="font-savyon text-4xl text-primary-900">
             המתכונים שלנו
           </Typography>
-          <Typography 
-            variant="body" 
-            className="text-secondary-600"
-          >
+          <Typography variant="body" className="text-secondary-700">
             המקום לשמור ולשתף את המתכונים המשפחתיים
           </Typography>
         </div>
 
-        <Card className="border-0 shadow-warm">
+        <Card className="rounded-3xl shadow-warm">
           <CardHeader className="space-y-2 pb-4">
-            <Typography 
-              variant="h2" 
-              className="text-xl font-medium text-center"
-            >
+            <Typography variant="h2" className="text-xl font-semibold text-center">
               ברוכים הבאים
             </Typography>
-            <Typography 
-              variant="body" 
-              className="text-center text-secondary-600 text-sm"
-            >
-              התחברו באמצעות טלגרם או המשיכו כאורח
+            <Typography variant="body" className="text-center text-secondary-700 text-sm">
+              אפשר לעיין במתכונים כאורח. לעריכה נדרשת הרשאה בטלגרם.
             </Typography>
           </CardHeader>
-          
-          <CardContent className="space-y-6">
-            <div className="space-y-4">
-              <div className="bg-white p-4 rounded-lg shadow-sm border border-secondary-100">
-                <TelegramLoginWidget />
-              </div>
-              
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <span className="w-full border-t border-secondary-200" />
-                </div>
-                <div className="relative flex justify-center text-xs uppercase">
-                  <span className="bg-white px-3 text-secondary-500 text-[0.65rem]">
-                    או המשיכו כאורח
-                  </span>
-                </div>
-              </div>
-
-              <GuestLogin />
+          <CardContent className="space-y-3">
+            <TelegramLoginWidget onLogin={login} disabled={!!pending} />
+            <div aria-hidden="true" className="flex items-center text-sm text-secondary-700 gap-3">
+              <span className="flex-1 border-t" />או<span className="flex-1 border-t" />
             </div>
+            <GuestLogin onLogin={() => login()} pending={pending} />
+            {pending === 'telegram' && <p role="status" className="text-center text-primary-900">מתחברים דרך טלגרם…</p>}
+            {failure && <p role="alert" className="text-center text-rose-800">{failure}</p>}
           </CardContent>
         </Card>
 
-        <Typography 
-          variant="h4" 
-          className="text-center text-secondary-500 text-xs mt-6"
-        >
-          על ידי התחברות, אתם מסכימים{" "}
-          <button 
-            onClick={() => setShowTerms(true)}
-            className="text-primary-600 hover:text-primary-700 transition-colors underline"
-          >
+        <p className="text-center text-secondary-700 text-sm">
+          בכניסה לאתר אתם מסכימים{" "}
+          <button onClick={() => setShowTerms(true)} className="text-primary-900 underline underline-offset-4 min-h-11">
             לתנאי השימוש
           </button>
-        </Typography>
+        </p>
       </div>
 
       <Modal
@@ -120,7 +125,7 @@ const Page = () => {
         size="lg"
       >
         <div className="space-y-8 p-6">
-          <Typography variant="body" className="text-center text-lg text-primary-700 font-medium mb-8">
+          <Typography variant="body" className="text-center text-lg text-primary-900 font-medium mb-8">
             ברוכים הבאים למשפחת המתכונים שלנו
           </Typography>
           
@@ -128,21 +133,21 @@ const Page = () => {
             <div key={index} className="space-y-3 bg-secondary-50/50 p-4 rounded-lg">
               <div className="flex items-center gap-3">
                 <span className="text-2xl">{term.icon}</span>
-                <Typography variant="h3" className="text-lg font-medium text-primary-700">
+                <Typography variant="h3" className="text-lg font-medium text-primary-900">
                   {term.title}
                 </Typography>
               </div>
-              <Typography variant="body" className="text-secondary-600 leading-relaxed">
+              <Typography variant="body" className="text-secondary-700 leading-relaxed">
                 {term.content}
               </Typography>
             </div>
           ))}
 
           <div className="mt-8 pt-6 border-t border-secondary-200">
-            <Typography variant="body" className="text-center text-primary-600 font-medium">
-              "טעם טוב מתחיל באנשים טובים" 
+            <Typography variant="body" className="text-center text-primary-900 font-medium">
+              ״טעם טוב מתחיל באנשים טובים״
             </Typography>
-            <Typography variant="h4" className="text-center block mt-2 text-secondary-500">
+            <Typography variant="h4" className="text-center block mt-2 text-secondary-700">
               צוות המתכונים שלנו
             </Typography>
           </div>

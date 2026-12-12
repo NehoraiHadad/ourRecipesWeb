@@ -231,7 +231,7 @@ describe('POST /api/menus/:id/shopping-list/regenerate', () => {
     const { POST } = await import('@/app/api/menus/[id]/shopping-list/regenerate/route');
 
     prismaMock.menu.findUnique.mockResolvedValue({ id: 1, user_id: OWNER } as any);
-    prismaMock.shoppingListItem.deleteMany.mockResolvedValue({ count: 2 } as any);
+    (prismaMock.$transaction as any).mockImplementation((cb: any) => cb(prismaMock));
 
     const request = createMockRequest('http://localhost:3000/api/menus/1/shopping-list/regenerate', {
       method: 'POST',
@@ -240,7 +240,9 @@ describe('POST /api/menus/:id/shopping-list/regenerate', () => {
     const response = await POST(request, { params: { id: '1' } });
 
     expect(response.status).toBe(200);
-    expect(prismaMock.shoppingListItem.deleteMany).toHaveBeenCalledTimes(1);
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    const { generateShoppingList } = await import('@/lib/services/shoppingListService');
+    expect(generateShoppingList).toHaveBeenCalledWith(1, prismaMock);
   });
 
   it('403s for a non-owner even when the menu is public, and wipes nothing', async () => {

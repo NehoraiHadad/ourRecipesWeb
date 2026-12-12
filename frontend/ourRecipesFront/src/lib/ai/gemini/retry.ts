@@ -77,7 +77,7 @@ export async function withRetry<T>(
     } catch (error) {
       if (attempt >= retries || !isTransient(error)) throw error;
       const delay = jitteredDelay(attempt, baseDelayMs);
-      logger.warn({ attempt, delay, error }, 'Gemini call failed, retrying');
+      logger.warn({ attempt, delay }, 'Gemini call failed, retrying');
       await sleep(delay);
     }
   }

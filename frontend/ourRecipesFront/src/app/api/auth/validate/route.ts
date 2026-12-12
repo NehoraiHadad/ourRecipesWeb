@@ -23,6 +23,8 @@ const NO_EDIT_PERMISSION_MESSAGE =
   'אין לך הרשאות עריכה. יש להצטרף לערוץ הטלגרם כדי לקבל הרשאות.';
 const GUEST_MESSAGE = 'משתמשי אורח לא יכולים לערוך מתכונים';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(request: NextRequest) {
   try {
     const token = getTokenFromRequest(request);

@@ -20,6 +20,7 @@ import RecipeImageField from "./RecipeImageField";
 import { draftFromRecipe, draftToChannelText, draftToPlainText, type RecipeDraft } from "./recipeDraft";
 
 export interface RecipeEditPayload {
+  resolveReview?: boolean;
   /** The channel message to save — already in canonical format. */
   newText: string;
   image: string | null;
@@ -33,6 +34,7 @@ interface RecipeEditFormProps {
 
 export function RecipeEditForm({ recipe, onSave, onCancel }: RecipeEditFormProps) {
   const [draft, setDraft] = useState<RecipeDraft>(() => draftFromRecipe(recipe));
+  const [imageBusy, setImageBusy] = useState(false);
   const [rawText, setRawText] = useState(recipe.raw_content);
   const isStructured = hasStructuredContent(recipe);
 
@@ -40,6 +42,7 @@ export function RecipeEditForm({ recipe, onSave, onCancel }: RecipeEditFormProps
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (imageBusy) return;
     void onSave({
       newText: isStructured ? draftToChannelText(draft) : rawText,
       image: draft.image
@@ -50,8 +53,17 @@ export function RecipeEditForm({ recipe, onSave, onCancel }: RecipeEditFormProps
 
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
+      {recipe.needs_review && <aside className="bg-amber-50 rounded-lg p-4">
+        <p>המתכון עודכן בטלגרם אחרי עריכה מקומית. אפשר לבדוק את הגרסה הקודמת בהיסטוריה לפני אישור.</p>
+        <button type="button" className="underline font-semibold py-2" onClick={() => {
+          if (window.confirm('לאשר את הנוסח הקיים ללא השינויים בטופס?')) {
+            void onSave({ newText: recipe.raw_content, image: recipe.image_url, resolveReview: true });
+          }
+        }}>אישור הנוסח הקיים</button>
+      </aside>}
       <RecipeImageField
         image={draft.image}
+        onBusyChange={setImageBusy}
         onChange={(image) => update({ image })}
         recipeContent={isStructured ? draftToPlainText(draft) : rawText}
       />
@@ -145,11 +157,11 @@ export function RecipeEditForm({ recipe, onSave, onCancel }: RecipeEditFormProps
       )}
 
       <div className="flex justify-end gap-3">
-        <Button variant="ghost" onClick={onCancel}>
+        <Button type="button" variant="ghost" onClick={onCancel}>
           ביטול
         </Button>
-        <Button variant="primary" type="submit">
-          שמור שינויים
+        <Button variant="primary" type="submit" disabled={imageBusy}>
+          {imageBusy ? 'ממתינים לתמונה…' : 'שמור שינויים'}
         </Button>
       </div>
     </form>

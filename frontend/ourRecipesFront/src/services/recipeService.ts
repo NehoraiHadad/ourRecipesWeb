@@ -1,8 +1,10 @@
 import { apiService } from './apiService';
-import type { SerializedRecipeWithRelations } from '@/lib/serializers/recipeTypes';
+import type { SerializedRecipe, SerializedRecipeWithRelations } from '@/lib/serializers/recipeTypes';
 import type { ApiResponse } from '../types/api';
 
 export interface RecipeWriteData {
+  expectedUpdatedAt?: string | null;
+  resolveReview?: boolean;
   /** The channel message, canonical format (built by `formatRecipeText`). */
   newText: string;
   image?: string | null;
@@ -15,7 +17,27 @@ const WRITE_TIMEOUT = 60000;
 export class RecipeService {
   private static readonly BASE_PATH = '/api/recipes';
 
-  /** `GET /api/recipes/:telegram_id` — the recipe as the API defines it. */
+  /** Retrieve favorites in batches, preserving the order on this device. */
+  static async fetchFavorites(ids: number[]): Promise<SerializedRecipe[]> {
+    const rows: SerializedRecipe[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = ids.slice(i, i + 100);
+      const result = await apiService.get<ApiResponse<SerializedRecipe[]>>(
+        `${this.BASE_PATH}/favorites?ids=${batch.join(',')}`
+      );
+      const byId = new Map(result.data.map(recipe => [recipe.telegram_id, recipe]));
+      rows.push(...batch.flatMap(id => byId.get(id) ?? []));
+    }
+    return rows;
+  }
+
+  static async fetchShared(telegramId: number, headers: { 'X-Recipe-Share': string } | { 'X-Menu-Share': string }) {
+    const response = await apiService.get<ApiResponse<SerializedRecipe>>(
+      `${this.BASE_PATH}/shared/${telegramId}`, { headers }
+    );
+    return response.data;
+  }
+
   static async fetchRecipe(telegramId: number): Promise<SerializedRecipeWithRelations> {
     const response = await apiService.get<ApiResponse<SerializedRecipeWithRelations>>(
       `${this.BASE_PATH}/${telegramId}`

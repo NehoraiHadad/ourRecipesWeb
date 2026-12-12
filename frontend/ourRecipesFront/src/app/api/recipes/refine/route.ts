@@ -1,30 +1,21 @@
 /**
  * POST /api/recipes/refine
  * AI refinement of recipe based on feedback
- *
- * @note Authentication will be added in Phase 3
  */
+import { readTextFields } from '@/lib/ai/gemini/requestText';
 import { NextRequest } from 'next/server';
 import { refineRecipe } from '@/lib/services/aiService';
 import { parseRecipeMessage } from '@/lib/recipes/parser';
 import { serializePreviewFromParsed } from '@/lib/serializers/recipePreview';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError, BadRequestError } from '@/lib/utils/api-errors';
+import { handleApiError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
+    const body = await readTextFields(request, 'recipeText', 'refinementRequest');
 
-    if (!body.recipeText) {
-      throw BadRequestError('recipeText is required');
-    }
-
-    if (!body.refinementRequest) {
-      throw BadRequestError('refinementRequest is required');
-    }
-
-    logger.debug({ refinementRequest: body.refinementRequest }, 'Refining recipe');
+    logger.debug({ requestLength: body.refinementRequest.length }, 'Refining recipe');
 
     const refinedRecipe = await refineRecipe(body.recipeText, body.refinementRequest);
 

@@ -1,106 +1,75 @@
-/**
- * "Create an infographic" — an AI rendering of the recipe, generated on demand
- * and offered for download. Self-contained (its own state) so `RecipeDetails`
- * stays a thin composition.
- */
+import Image from 'next/image';
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Typography } from '@/components/ui/Typography';
 import { apiService } from '@/services/apiService';
 
-/** AI routes take far longer than the default timeout. */
-const AI_TIMEOUT = 180000;
-
 interface RecipeInfographicProps {
-  /** The recipe text handed to the model. */
   recipeContent: string;
-  /** Used for the download filename. */
   title: string;
 }
 
-const RecipeInfographic: React.FC<RecipeInfographicProps> = ({ recipeContent, title }) => {
-  const [image, setImage] = useState<string | null>(null);
+export default function RecipeInfographic(props: RecipeInfographicProps) {
+  // Do not display a previous generation after navigating or restoring an edit.
+  return <RecipeCard key={props.recipeContent} {...props} />;
+}
+
+function RecipeCard({ recipeContent, title }: RecipeInfographicProps) {
+  const [image, setImage] = useState<{ url: string; download: string } | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState('');
 
-  const generate = async () => {
+  async function generate() {
+    if (isGenerating || !recipeContent.trim()) return;
     setIsGenerating(true);
-    setError(null);
+    setError('');
     try {
-      // `POST /api/recipes/generate-infographic` answers
-      // `{ data: { image_url } }` — a permanent Vercel Blob URL (Wave 2A).
       const response = await apiService.post<{ data: { image_url: string } }>(
-        '/api/recipes/generate-infographic',
-        { recipeContent },
-        { timeout: AI_TIMEOUT }
+        '/api/recipes/generate-infographic', { recipeContent }, { timeout: 180000 }
       );
-
-      const generated = response?.data?.image_url;
-      if (!generated) throw new Error('No infographic returned');
-      setImage(generated);
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : 'נסה שוב מאוחר יותר';
-      setError(`שגיאה ביצירת אינפוגרפיקה: ${reason}`);
+      const url = response?.data?.image_url;
+      if (typeof url !== 'string' || !url.startsWith('https://')) throw new Error('Missing image');
+      // Vercel Blob requires download=1 for cross-origin downloads.
+      const download = new URL(url);
+      download.searchParams.set('download', '1');
+      setImage({ url, download: download.href });
+    } catch {
+      setError('לא הצלחנו ליצור אינפוגרפיקה. אפשר לנסות שוב בעוד רגע.');
     } finally {
       setIsGenerating(false);
     }
-  };
+  }
 
   return (
-    <>
-      <div className="flex justify-center">
-        <Button
-          variant="primary"
-          onClick={generate}
-          isLoading={isGenerating}
-          disabled={isGenerating}
-          className="flex items-center gap-2 shadow-warm hover:shadow-lg transition-all"
-        >
-          <Typography variant="body" className="font-handwriting-amit">
-            {isGenerating ? 'יוצר אינפוגרפיקה...' : 'צור אינפוגרפיקה'}
-          </Typography>
-          <Typography variant="h3" className="text-lg">🎨</Typography>
-        </Button>
-      </div>
-
-      {error && (
-        <Typography variant="body" className="mt-4 text-center text-red-600">
-          {error}
-        </Typography>
-      )}
-
+    <section className="space-y-3 text-center" aria-label="אינפוגרפיקה למתכון">
+      <Button type="button" onClick={generate} isLoading={isGenerating} disabled={!recipeContent.trim()}>
+        {image ? 'יצירת אינפוגרפיקה חדשה' : 'צור אינפוגרפיקה'}
+      </Button>
+      <p role="status" className="text-sm text-primary-900 empty:hidden">
+        {isGenerating ? 'מכינים את האינפוגרפיקה. התהליך עשוי להימשך כמה דקות.' : image ? 'האינפוגרפיקה מוכנה' : ''}
+      </p>
+      {error && <p role="alert" className="text-red-700">{error}</p>}
       {image && (
-        <div className="mt-6 bg-gray-50 rounded-lg p-4">
-          <div className="flex justify-between items-center mb-4">
-            <Typography variant="h3" className="font-handwriting-amit">
-              אינפוגרפיקה שנוצרה
-            </Typography>
-            <button
-              onClick={() => setImage(null)}
-              className="text-gray-500 hover:text-gray-700 transition-colors"
-              aria-label="סגור"
-            >
-              ✕
-            </button>
-          </div>
-          <div className="relative w-full rounded-lg overflow-hidden shadow-lg">
-            <img src={image} alt="אינפוגרפיקה למתכון" className="w-full h-auto" />
-          </div>
-          <div className="mt-4 flex justify-center gap-4">
-            <a
-              href={image}
-              download={`${title || 'recipe'}-infographic.png`}
-              className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
-            >
-              <Typography variant="body" className="font-handwriting-amit">
-                הורד תמונה
-              </Typography>
+        <figure key={image.url} className="surface-enter rounded-xl bg-primary-50 p-3 space-y-3">
+          <figcaption className="text-sm text-secondary-800">
+            התמונה נוצרה בבינה מלאכותית. לפני הבישול כדאי לבדוק כמויות וזמני הכנה מול המתכון המקורי.
+          </figcaption>
+          <a href={image.url} target="_blank" rel="noopener noreferrer"
+            className="block rounded-lg focus-visible:ring-2 focus-visible:ring-primary-900"
+            aria-label="פתיחת האינפוגרפיקה בגודל מלא בלשונית חדשה">
+            <Image unoptimized width={900} height={1350} src={image.url}
+              alt={'אינפוגרפיקה למתכון ' + title} className="w-full h-auto rounded-lg shadow-sm" />
+          </a>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <a href={image.download} download className="px-4 py-3 rounded-lg bg-primary-900 text-white">
+              הורדת התמונה
             </a>
+            <Button type="button" variant="ghost" disabled={isGenerating} onClick={() => {
+              setImage(null);
+              setError('');
+            }}>סגירה</Button>
           </div>
-        </div>
+        </figure>
       )}
-    </>
+    </section>
   );
-};
-
-export default RecipeInfographic;
+}

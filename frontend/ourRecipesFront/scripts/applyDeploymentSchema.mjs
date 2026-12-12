@@ -15,6 +15,9 @@ try {
   await client.query(await readFile('prisma/sql/timer-push.sql', 'utf8'));
   console.log('Applied the Timer Push schema.');
   if (!process.argv.includes('--timer-push-only')) {
+    await client.query(await readFile('prisma/sql/menu-save.sql', 'utf8'));
+    console.log('Applied the menu save schema.');
+    await client.query(await readFile('prisma/sql/shopping-access.sql', 'utf8'));
     await client.query(await readFile('prisma/sql/telegram-recipe-photos.sql', 'utf8'));
     console.log('Applied the Telegram recipe photo schema.');
   }

@@ -42,6 +42,7 @@ export default function LocalRecipeMicrophone({ steps, ingredients, disabled, in
     setStage('idle'); setReview(null); setMessage('');
   }, [stopCapture]);
 
+  const invalidate = useCallback(() => { run.current++; }, []);
   useEffect(() => {
     let live = true;
     const available = supportsAsr();
@@ -50,12 +51,12 @@ export default function LocalRecipeMicrophone({ steps, ingredients, disabled, in
       .catch(() => { if (live) setSupported(false); });
     interrupt.current = cancelAudio;
     return () => {
-      live = false; run.current++;
+      live = false; invalidate();
       download.current?.abort(); download.current = null;
       stopCapture(); engine.current?.close(); engine.current = null;
       interrupt.current = null;
     };
-  }, [cancelAudio, interrupt, stopCapture]);
+  }, [invalidate, cancelAudio, interrupt, stopCapture]);
 
   async function install() {
     const id = ++run.current;

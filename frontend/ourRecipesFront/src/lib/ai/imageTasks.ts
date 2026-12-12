@@ -15,37 +15,12 @@
 import { logger } from '@/lib/logger';
 import { createTask, pollTaskResult, getKieImageModel, kieImageInput } from '@/lib/ai/kie';
 import { storeGeneratedImage } from '@/lib/ai/media';
-import { parseRecipeMessage, getFirstLine } from '@/lib/recipes/parser';
+import { imageDeadline, remainingMs } from './imageDeadline';
+import { buildImagePrompt } from './imagePrompts';
 
 export { generateRecipeInfographic } from './infographicTask';
 
 const log = logger.child({ context: 'ai/imageTasks' });
-
-/** Last-resort truncation when no title can be extracted at all. */
-const MAX_FALLBACK_TITLE_CHARS = 100;
-
-/**
- * Derives the dish name for the image prompt: the structured parser's title
- * (label-aware first line) first, then the raw first line, and only as a
- * last resort the whole trimmed content. Deliberately no generic `'dish'`
- * placeholder — a degraded prompt should still reflect the actual recipe
- * text. Whatever is found is capped at 100 characters, so a recipe with no
- * recognizable title line never balloons the prompt with its full body.
- */
-function deriveDishName(recipeContent: string): string {
-  const trimmed = recipeContent.trim();
-  if (!trimmed) return '';
-
-  const { title } = parseRecipeMessage(trimmed);
-  const dishName = title.trim() || getFirstLine(trimmed).trim() || trimmed;
-
-  return dishName.slice(0, MAX_FALLBACK_TITLE_CHARS).trim();
-}
-
-function buildImagePrompt(recipeContent: string): string {
-  const dishName = deriveDishName(recipeContent);
-  return `professional food photography of ${dishName}, appetizing, well-lit, high quality, restaurant style`;
-}
 
 /**
  * Generates a recipe photo via KIE and returns its permanent Blob URL.
@@ -53,18 +28,19 @@ function buildImagePrompt(recipeContent: string): string {
 export async function generateRecipeImage(recipeContent: string): Promise<string> {
   log.debug({ contentLength: recipeContent.length }, 'Generating recipe image');
 
+  const deadline = imageDeadline();
   const prompt = buildImagePrompt(recipeContent);
   const model = getKieImageModel();
 
   // 1K: a 2K GPT Image 2 PNG runs ~10MB — past the Blob store's cap and far
   // more than a recipe card ever renders.
   const { taskId } = await createTask(model, kieImageInput(model, prompt, { resolution: '1K', aspectRatio: '3:2' }));
-  const [resultUrl] = await pollTaskResult(taskId);
+  const [resultUrl] = await pollTaskResult(taskId, { timeoutMs: remainingMs(deadline, 20_000) });
   if (!resultUrl) {
     throw new Error(`KIE task ${taskId} succeeded with no result URL`);
   }
 
-  const blobUrl = await storeGeneratedImage(resultUrl, `image-${taskId}`);
+  const blobUrl = await storeGeneratedImage(resultUrl, `image-${taskId}`, deadline);
 
   log.info({ taskId, model }, 'Recipe image generated');
   return blobUrl;

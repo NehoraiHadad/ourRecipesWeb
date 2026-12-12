@@ -44,30 +44,74 @@ async function generatePlanJson(prompt: string): Promise<string> {
   return generateJson({ model: assignment.model, prompt, schema: MENU_PLAN_SCHEMA });
 }
 
+/**
+ * Numbers such as guest counts and cooking times may coincide with real IDs.
+ * Prefer explicit #id markers, tolerating older "מתכון 12" summaries when
+ * the agent ignores the new presentation convention.
+ */
+function choicesIn(conclusion: string, observed: ReadonlyMap<number, string>) {
+  const ids = new Set<number>();
+  const labels = /(?:#\s*|מתכון\s*(?:מספר|מס׳|מס'|מס|:)?\s*|recipe[_ ]?id\s*[:=]?\s*)(\d+)(?!\d|[.]\d)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = labels.exec(conclusion))) ids.add(Number(match[1]));
+  // Tolerate a model that omits the hash but preserves the row separator.
+  const rows = /^\s*(\d+)\s*\|/gm;
+  while ((match = rows.exec(conclusion))) ids.add(Number(match[1]));
+  return new Map(Array.from(observed).filter(([id]) => ids.has(id)));
+}
+
+function checkPlan(plan: MenuPlan, preferences: MenuPreferences, choices: ReadonlyMap<number, string>, reviewed?: number[][]): boolean {
+  if (plan.meals.length !== preferences.meal_types.length || !/[א-ת]/.test(plan.reasoning)) return false;
+  const used = new Set<number>();
+  return plan.meals.every((meal, i) => {
+    if (meal.meal_type !== preferences.meal_types[i]) return false;
+    if (!meal.recipes.some(course => course.course_type.includes('עיקר'))) return false;
+    if (reviewed && meal.recipes.length !== reviewed[i]?.length) return false;
+    return meal.recipes.every((course, j) => {
+      if (reviewed && reviewed[i][j] !== course.recipe_id) return false;
+      if (!choices.has(course.recipe_id) || used.has(course.recipe_id)) return false;
+      if (!/[א-ת]/.test(course.ai_reason) || !/[א-ת]/.test(course.course_type) || course.course_type.length > 100) return false;
+      used.add(course.recipe_id);
+      return true;
+    });
+  });
+}
+
 export async function finalizeMenuPlan(
   preferences: MenuPreferences,
-  conclusion: string
+  conclusion: string,
+  observed: ReadonlyMap<number, string>,
+  reviewed?: number[][]
 ): Promise<MenuPlan> {
-  if (conclusion.trim() === '') {
-    throw new MenuPlanFormatError('הסוכן לא הפיק תפריט');
+  const approved = new Set(reviewed?.flat());
+  const choices = reviewed
+    ? new Map(Array.from(observed).filter(([id]) => approved.has(id)))
+    : choicesIn(conclusion, observed);
+  if (choices.size < preferences.meal_types.length || conclusion.trim() === 'NO_MATCH') {
+    throw new MenuPlanFormatError('לא נמצאו מספיק מנות מתאימות. נסו לבחור פחות ארוחות או לשנות את ההעדפות.');
   }
 
-  const raw = await generatePlanJson(buildFinalizePrompt(preferences, conclusion));
-
+  const prompt = buildFinalizePrompt(preferences, conclusion, choices, reviewed);
+  const raw = await generatePlanJson(prompt);
   let decoded: unknown;
   try {
     decoded = JSON.parse(raw);
   } catch {
-    // Length, not content: the model's answer has no place in the logs.
     logger.error({ length: raw.length }, 'Menu plan JSON did not parse');
     throw new MenuPlanFormatError();
   }
 
   const plan = parseMenuPlan(decoded);
-  if (plan === null) {
+  if (!plan || !checkPlan(plan, preferences, choices, reviewed)) {
     logger.error({ length: raw.length }, 'Menu plan failed validation');
-    throw new MenuPlanFormatError();
+    throw new MenuPlanFormatError('לא התקבל תפריט שתואם למתכונים ולארוחות שביקשתם. נסו שוב.');
   }
 
+  // Persist exactly the order rendered in the preview, even when the model
+  // supplied duplicate or non-sequential order fields.
+  plan.meals.forEach((meal, i) => {
+    meal.meal_order = i + 1;
+    meal.recipes.forEach((course, j) => { course.course_order = j + 1; });
+  });
   return plan;
 }

@@ -30,8 +30,6 @@ interface RecipeDetailProps {
   onEditEnd: () => void;
 }
 
-/** Don't re-record a view of the same recipe within a minute. */
-const VIEW_THROTTLE_MS = 60000;
 
 const RecipeDetails: React.FC<RecipeDetailProps> = ({
   recipe: initialRecipe,
@@ -60,16 +58,9 @@ const RecipeDetails: React.FC<RecipeDetailProps> = ({
   const title = recipe.title ?? '';
 
   useEffect(() => {
-    if (!recipe.telegram_id || !title) return;
-
-    const storageKey = `last_view_${recipe.telegram_id}`;
-    const lastView = Number(localStorage.getItem(storageKey));
-    const now = Date.now();
-    if (lastView && now - lastView <= VIEW_THROTTLE_MS) return;
-
-    localStorage.setItem(storageKey, String(now));
+    if (!authState.user || !recipe.telegram_id || !title) return;
     addToRecentlyViewed({ id: recipe.telegram_id, title });
-  }, [recipe.telegram_id, title, addToRecentlyViewed]);
+  }, [authState.user, recipe.telegram_id, title, addToRecentlyViewed]);
 
   const handleRestore = async (versionId: number) => {
     if (await restoreVersion(versionId)) setShowVersionHistory(false);
@@ -132,7 +123,7 @@ const RecipeDetails: React.FC<RecipeDetailProps> = ({
                     className="flex items-center gap-2 shadow-warm hover:shadow-lg transition-all"
                   >
                     <Typography variant="body" className="font-handwriting-amit">AI</Typography>
-                    <Typography variant="h3" className="text-lg">✨</Typography>
+                    <span aria-hidden="true" className="text-lg">✨</span>
                   </Button>
                   <Button
                     variant="secondary"

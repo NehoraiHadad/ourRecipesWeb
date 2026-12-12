@@ -166,6 +166,8 @@ model UserRecipe {
 }
 
 model Menu {
+  shopping_link_hash String? @unique @db.VarChar(64)
+  save_fingerprint    String?   @unique @db.VarChar(64)
   id                  Int       @id @default(autoincrement())
   user_id             String    @db.VarChar(50)
   telegram_message_id Int?      @unique
@@ -246,6 +248,7 @@ model MealRecipe {
 }
 
 model ShoppingListItem {
+  at_home          Boolean @default(false)
   id               Int      @id @default(autoincrement())
   menu_id          Int
 

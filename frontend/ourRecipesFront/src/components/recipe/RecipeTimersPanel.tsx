@@ -41,7 +41,9 @@ const RecipeTimersPanel: React.FC<RecipeTimersPanelProps> = ({
   const { isReady, getRecipeTimers, addTimer, isSoundMuted, toggleSound,
     requestNotificationPermission, keepScreenOn, setKeepScreenOn, screenLock, alarmPlatform,
     pushStatus, pushErrorStatus, disablePush } = useTimer();
-  const [newTimerMinutes, setNewTimerMinutes] = useState(preparationTime || 0);
+  const [newTimerMinutes, setNewTimerMinutes] = useState(preparationTime ? String(preparationTime) : '');
+  const minutes = Number(newTimerMinutes);
+  const validMinutes = /^\d+$/.test(newTimerMinutes) && minutes > 0 && Number.isSafeInteger(minutes * 60000);
 
   const activeTimers = getRecipeTimers(recipeId);
   const waitInstructions = useMemo(() => detectWaitInstructions(instructions), [instructions]);
@@ -124,15 +126,15 @@ const RecipeTimersPanel: React.FC<RecipeTimersPanelProps> = ({
       )}
 
       {showForm && (
-        <div className="animate-in slide-in-from-top duration-300">
+        <div className="motion-safe:animate-in motion-safe:slide-in-from-top motion-safe:duration-300">
           <div className="bg-secondary-50/50 rounded-lg p-3 border border-secondary-100 flex flex-col gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
-                type="number"
+                type="text" inputMode="numeric" dir="ltr"
                 value={newTimerMinutes}
-                onChange={(e) => setNewTimerMinutes(Math.max(0, parseInt(e.target.value) || 0))}
+                onChange={(e) => setNewTimerMinutes(e.target.value)}
                 className="w-20 px-3 py-2 text-lg font-mono text-center border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-300"
-                min="1"
+                aria-invalid={!!newTimerMinutes && !validMinutes}
                 placeholder="דקות"
                 aria-label="משך הטיימר בדקות"
               />
@@ -141,17 +143,18 @@ const RecipeTimersPanel: React.FC<RecipeTimersPanelProps> = ({
                 onClick={() =>
                   startTimer(
                     activeTimers.length + 1,
-                    newTimerMinutes,
+                    minutes,
                     `טיימר ${activeTimers.length + 1}`
                   )
                 }
                 className="px-4"
-                disabled={!isReady || newTimerMinutes <= 0}
+                disabled={!isReady || !validMinutes}
               >
                 <Typography variant="body" className="font-handwriting-amit">הפעל טיימר</Typography>
               </Button>
             </div>
 
+            {newTimerMinutes && !validMinutes && <p role="status" className="text-sm text-red-700">יש להזין מספר שלם וחיובי של דקות.</p>}
             {waitInstructions.length > 0 && (
               <div className="space-y-2">
                 <Typography variant="body" className="text-sm text-secondary-600">

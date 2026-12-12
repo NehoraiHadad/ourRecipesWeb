@@ -8,6 +8,7 @@
  * Port of `delete_recipe_from_meal` (`routes/menus.py`).
  */
 import { NextRequest } from 'next/server';
+import { PLANNABLE_RECIPE } from '@/lib/recipes/visibility';
 import { prisma } from '@/lib/prisma';
 import { requireAuth, authErrorResponse } from '@/lib/auth';
 import { handleApiError, BadRequestError, NotFoundError, ForbiddenError } from '@/lib/utils/api-errors';
@@ -39,21 +40,25 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
     await assertOwner(menuId, auth.session.sub);
 
     const mealRecipe = await prisma.mealRecipe.findFirst({
-      where: { menu_meal_id: mealId, recipe_id: recipeId }
+      where: { menu_meal_id: mealId, recipe_id: recipeId, meal: { menu_id: menuId } }
     });
     if (!mealRecipe) throw NotFoundError('Recipe not found in meal');
 
     if (!body.new_recipe_id) throw BadRequestError('new_recipe_id is required');
 
-    const updated = await prisma.mealRecipe.update({
-      where: { id: mealRecipe.id },
-      data: { recipe_id: body.new_recipe_id },
-      include: { recipe: { select: recipeSummarySelect } }
+    const replacement = await prisma.recipe.findFirst({
+      where: { ...PLANNABLE_RECIPE, id: body.new_recipe_id }, select: { id: true }
     });
-
-    // Regenerate shopping list (Flask's `generate_shopping_list` clears existing items first).
-    await prisma.shoppingListItem.deleteMany({ where: { menu_id: menuId } });
-    const shoppingList = await generateShoppingList(menuId);
+    if (!replacement) throw NotFoundError('Recipe not found');
+    const { updated, shoppingList } = await prisma.$transaction(async tx => {
+      const updated = await tx.mealRecipe.update({
+        where: { id: mealRecipe.id },
+        data: { recipe_id: replacement.id },
+        include: { recipe: { select: recipeSummarySelect } }
+      });
+      const shoppingList = await generateShoppingList(menuId, tx);
+      return { updated, shoppingList };
+    }, { isolationLevel: 'Serializable' });
 
     logger.info({ menuId, mealId, oldRecipeId: recipeId, newRecipeId: body.new_recipe_id }, 'Recipe replaced in meal');
 
@@ -80,15 +85,15 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     await assertOwner(menuId, auth.session.sub);
 
     const mealRecipe = await prisma.mealRecipe.findFirst({
-      where: { menu_meal_id: mealId, recipe_id: recipeId }
+      where: { menu_meal_id: mealId, recipe_id: recipeId, meal: { menu_id: menuId } }
     });
     if (!mealRecipe) throw NotFoundError('Recipe not found in meal');
 
-    await prisma.mealRecipe.delete({ where: { id: mealRecipe.id } });
-
-    // Regenerate shopping list (Flask's `generate_shopping_list` clears existing items first).
-    await prisma.shoppingListItem.deleteMany({ where: { menu_id: menuId } });
-    const shoppingList = await generateShoppingList(menuId);
+    const shoppingList = await prisma.$transaction(async tx => {
+      await tx.mealRecipe.delete({ where: { id: mealRecipe.id } });
+      const shoppingList = await generateShoppingList(menuId, tx);
+      return shoppingList;
+    }, { isolationLevel: 'Serializable' });
 
     logger.info({ menuId, mealId, recipeId }, 'Recipe deleted from meal');
 

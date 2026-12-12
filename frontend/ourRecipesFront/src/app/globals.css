@@ -67,8 +67,8 @@
   }
 
   .btn-primary {
-    @apply btn bg-primary-500 text-white hover:bg-primary-600
-           focus:ring-primary-500 disabled:bg-primary-300;
+    @apply btn bg-primary-900 text-white hover:bg-[#095e51]
+           focus:ring-primary-900 disabled:bg-primary-300;
   }
 
   .btn-secondary {
@@ -79,7 +79,7 @@
   /* Input base */
   .input {
     @apply w-full px-4 py-2 rounded-lg border border-secondary-300
-           focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent
+           focus:outline-none focus:ring-2 focus:ring-primary-900 focus:border-transparent
            placeholder-secondary-400;
   }
 
@@ -122,21 +122,59 @@
   }
 }
 
-/* RTL Support */
-* {
-  direction: rtl;
+/* Inherit the document direction so embedded addresses, code and numbers can override it. */
+.ltr, [dir="ltr"] { direction: ltr; }
+input, textarea { text-align: start; }
+:where(button, a, summary, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid #107767;
+  outline-offset: 3px;
+}
+:where(button, a, summary, input, select) { touch-action: manipulation; }
+html:has(.navigation-drawer[open]) #main-content { overflow: hidden; }
+.navigation-drawer { overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+@keyframes enter-surface {
+  from { opacity: 0; transform: translateY(6px) scale(.99); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes reveal-drawer {
+  from { transform: translateX(100%); }
+  to { transform: none; }
+}
+@keyframes reveal-marker {
+  from { opacity: 0; transform: scale(.5); }
+}
+@keyframes soften-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .surface-enter { animation: enter-surface 190ms cubic-bezier(.2,.75,.25,1); }
+  .navigation-drawer[open] { animation: reveal-drawer 240ms cubic-bezier(.22,1,.36,1); }
+  .navigation-drawer[open]::backdrop { animation: soften-in 180ms ease-out; }
+  .nav-mark { animation: reveal-marker 200ms ease-out; }
+  .navigation-drawer[open] nav a { animation: enter-surface 190ms ease-out backwards; }
+  .navigation-drawer[open] nav a:nth-child(2) { animation-delay: 35ms; }
+  .navigation-drawer[open] nav a:nth-child(3) { animation-delay: 70ms; }
+  .navigation-drawer[open] nav a:nth-child(n+4) { animation-delay: 105ms; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, *::backdrop {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
+  }
 }
 
-.ltr {
-  direction: ltr;
+:root { --recipe-script: var(--font-shilo); }
+.recipe-heading {
+  font: 400 clamp(1.875rem, 5vw, 2.25rem)/1.24 var(--recipe-script), var(--font-heebo), sans-serif;
+  color: #205f53;
 }
 
-/* RTL Fixes */
-ul, ol {
-  padding-right: 1.5rem;
-  padding-left: 0;
-}
-
-input, textarea {
-  text-align: right;
+@media (prefers-reduced-motion: no-preference) {
+  .notebook-sketch .ink-stroke {
+    stroke-dasharray: 1;
+    animation: draw-ink 740ms ease-out both;
+  }
+  @keyframes draw-ink { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 }

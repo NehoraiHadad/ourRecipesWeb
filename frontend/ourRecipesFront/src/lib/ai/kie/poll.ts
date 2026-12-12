@@ -73,10 +73,12 @@ export async function pollTaskResult(
   const start = Date.now();
   let delay = initialDelayMs;
 
-  await sleep(initialDelayMs);
-
+  const left = () => timeoutMs - (Date.now() - start);
   for (;;) {
-    const task = await getTask(taskId);
+    await sleep(Math.min(delay, Math.max(0, left())));
+    const remaining = left();
+    if (remaining <= 0) throw new KieTaskTimeoutError(taskId, timeoutMs);
+    const task = await getTask(taskId, remaining);
 
     if (task.state === 'success') {
       const urls = parseResultUrls(taskId, task.resultJson);
@@ -92,7 +94,6 @@ export async function pollTaskResult(
       throw new KieTaskTimeoutError(taskId, timeoutMs);
     }
 
-    await sleep(delay);
     delay = Math.min(delay + BACKOFF_STEP_MS, MAX_DELAY_MS);
   }
 }

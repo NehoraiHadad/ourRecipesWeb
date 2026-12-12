@@ -42,7 +42,7 @@ function getApiKey(method: string): string {
   return key;
 }
 
-async function call<T>(method: string, path: string, init: RequestInit): Promise<T> {
+async function call<T>(method: string, path: string, init: RequestInit, timeoutMs = HTTP_TIMEOUT_MS): Promise<T> {
   const key = getApiKey(method);
   const url = `${API_ROOT}${path}`;
 
@@ -51,7 +51,7 @@ async function call<T>(method: string, path: string, init: RequestInit): Promise
     response = await fetch(url, {
       ...init,
       headers: { ...init.headers, Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS)
+      signal: AbortSignal.timeout(Math.min(timeoutMs, HTTP_TIMEOUT_MS))
     });
   } catch (error) {
     throw new KieApiError({
@@ -72,7 +72,7 @@ async function call<T>(method: string, path: string, init: RequestInit): Promise
   if (!response.ok || !body || body.code !== 200) {
     const description = body?.message ?? body?.msg ?? `HTTP ${response.status}`;
     const error = new KieApiError({ method, code: body?.code ?? response.status, description });
-    log.warn({ method, code: error.code, description }, 'KIE Jobs API call failed');
+    log.warn({ method, code: error.code }, 'KIE Jobs API call failed');
     throw error;
   }
 
@@ -91,12 +91,12 @@ export async function createTask(model: string, input: Record<string, unknown>):
 }
 
 /** `GET /jobs/recordInfo?taskId=...` — current state of a previously created task. */
-export async function getTask(taskId: string): Promise<RecordInfoData> {
+export async function getTask(taskId: string, timeoutMs?: number): Promise<RecordInfoData> {
   try {
     return await call<RecordInfoResponse['data']>(
       'recordInfo',
       `/jobs/recordInfo?taskId=${encodeURIComponent(taskId)}`,
-      { method: 'GET' }
+      { method: 'GET' }, timeoutMs
     );
   } catch (error) {
     if (error instanceof KieApiError && error.taskId === undefined) {

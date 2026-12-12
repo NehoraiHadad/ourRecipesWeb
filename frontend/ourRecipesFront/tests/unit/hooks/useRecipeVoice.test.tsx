@@ -175,3 +175,18 @@ describe('recipe voice navigation', () => {
     expect(result.current.stepIndex).toBe(1);
   });
 });
+
+it('shares the restored step with the cooking card and interrupts stale narration on tap', () => {
+  const onStep = vi.fn();
+  const {result, rerender} = renderHook((step: number) =>
+    useRecipeVoice(steps, undefined, undefined, undefined, {step, onStep}), {initialProps: 1});
+  act(() => result.current.next());
+  expect(onStep).toHaveBeenCalledWith(2);
+  expect(speak.mock.lastCall?.[0].text).toContain(steps[2]);
+  rerender(2);
+  expect(result.current.speaking).toBe(true);
+  rerender(0);
+  expect(result.current.speaking).toBe(false);
+  act(() => result.current.read());
+  expect(speak.mock.lastCall?.[0].text).toContain(steps[0]);
+});

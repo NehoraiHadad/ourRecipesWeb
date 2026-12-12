@@ -33,6 +33,8 @@ export function useRecipeActions(initial: SerializedRecipe) {
     setIsLoading(true);
     try {
       const updated = await RecipeService.saveRecipe(recipe.telegram_id, {
+        expectedUpdatedAt: recipe.updated_at,
+        resolveReview: payload.resolveReview,
         newText: payload.newText,
         image: payload.image
       });
@@ -43,7 +45,7 @@ export function useRecipeActions(initial: SerializedRecipe) {
     } catch (error) {
       const notModified = error instanceof Error
         && error.message?.toLowerCase().includes('not modified');
-      setMessage(notModified ? 'לא בוצעו שינויים במתכון' : 'שגיאה בשמירת המתכון');
+      setMessage((error as { status?: number })?.status === 409 ? 'המתכון השתנה. העתיקו את הטיוטה לפני פתיחת הגרסה העדכנית.' : notModified ? 'לא בוצעו שינויים במתכון' : 'שגיאה בשמירת המתכון');
       return false;
     } finally {
       setIsLoading(false);

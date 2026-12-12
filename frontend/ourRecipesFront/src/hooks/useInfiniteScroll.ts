@@ -14,46 +14,20 @@ export function useInfiniteScroll<T>({
   threshold = 0.1
 }: UseInfiniteScrollOptions<T>) {
   const [currentPage, setCurrentPage] = useState(initialPage);
-  const [displayedItems, setDisplayedItems] = useState<T[]>([]);
-  const [hasMore, setHasMore] = useState(true);
-  const [isLoading, setIsLoading] = useState(false);
+  const displayedItems = items.slice(0, currentPage * itemsPerPage);
+  const hasMore = displayedItems.length < items.length;
   const observerTarget = useRef<HTMLDivElement>(null);
-
-  // Calculate total pages
   const totalPages = Math.ceil(items.length / itemsPerPage);
-
-  // Load initial items
-  useEffect(() => {
-    const initialItems = items.slice(0, itemsPerPage * initialPage);
-    setDisplayedItems(initialItems);
-    setHasMore(initialItems.length < items.length);
-  }, [items, itemsPerPage, initialPage]);
-
-  // Load more items
   const loadMore = useCallback(() => {
-    if (isLoading || !hasMore) return;
-
-    setIsLoading(true);
-
-    // Simulate async loading (you can replace with actual API call)
-    setTimeout(() => {
-      const nextPage = currentPage + 1;
-      const startIndex = 0;
-      const endIndex = nextPage * itemsPerPage;
-      const newItems = items.slice(startIndex, endIndex);
-
-      setDisplayedItems(newItems);
-      setCurrentPage(nextPage);
-      setHasMore(newItems.length < items.length);
-      setIsLoading(false);
-    }, 300); // Small delay for smooth UX
-  }, [currentPage, items, itemsPerPage, hasMore, isLoading]);
+    if (hasMore) setCurrentPage(page => Math.min(page + 1, totalPages));
+  }, [hasMore, totalPages]);
 
   // Intersection Observer setup
   useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined' || !hasMore) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && hasMore && !isLoading) {
+        if (entries[0].isIntersecting && hasMore) {
           loadMore();
         }
       },
@@ -70,27 +44,15 @@ export function useInfiniteScroll<T>({
         observer.unobserve(currentTarget);
       }
     };
-  }, [loadMore, hasMore, isLoading, threshold]);
+  }, [loadMore, hasMore, currentPage, threshold]);
 
-  // Reset when items change (e.g., search/filter)
-  useEffect(() => {
-    setCurrentPage(initialPage);
-    const initialItems = items.slice(0, itemsPerPage * initialPage);
-    setDisplayedItems(initialItems);
-    setHasMore(initialItems.length < items.length);
-  }, [items.length]); // Only reset when the number of items changes
-
-  const reset = useCallback(() => {
-    setCurrentPage(initialPage);
-    const initialItems = items.slice(0, itemsPerPage * initialPage);
-    setDisplayedItems(initialItems);
-    setHasMore(initialItems.length < items.length);
-  }, [items, itemsPerPage, initialPage]);
+  const reset = useCallback(() => setCurrentPage(initialPage), [initialPage]);
+  useEffect(reset, [reset, itemsPerPage]);
 
   return {
     displayedItems,
     hasMore,
-    isLoading,
+    isLoading: false,
     observerTarget,
     currentPage,
     totalPages,

@@ -43,11 +43,18 @@ function toStub(row: {
   servings: number | null;
   difficulty: RecipeDifficulty | null;
 }): RecipeStub {
-  return { ...row, title: row.title ?? '', difficulty: row.difficulty ?? null };
+  // Detail queries also select the complete instructions and ingredient rows.
+  // Never spread those into either model payload.
+  return {
+    id: row.id, title: row.title ?? '', categories: row.categories,
+    preparation_time: row.preparation_time, cooking_time: row.cooking_time,
+    servings: row.servings, difficulty: row.difficulty ?? null
+  };
 }
 
 function totalTime(row: { preparation_time: number | null; cooking_time: number | null }): number {
-  return (row.preparation_time ?? 0) + (row.cooking_time ?? 0);
+  if (row.preparation_time == null || row.cooking_time == null) return Infinity;
+  return row.preparation_time + row.cooking_time;
 }
 
 export async function searchRecipes(args: SearchRecipesArgs): Promise<RecipeStub[]> {

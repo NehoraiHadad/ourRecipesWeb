@@ -54,36 +54,36 @@ export function PlaceFilters({
   return (
     <div className="flex flex-col gap-3">
       {/* Search Bar */}
-      <div className="flex items-center gap-2 relative">
-        <div className="flex-1 min-w-0 flex items-center h-9 bg-white/90 backdrop-blur-sm rounded-lg border border-secondary-200 shadow-warm transition-all duration-200 focus-within:border-primary-300 focus-within:ring-1 focus-within:ring-primary-100/50">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2 relative">
+        <div className="sm:flex-1 min-w-0 flex items-center h-12 bg-white/90 backdrop-blur-sm rounded-lg border border-secondary-200 shadow-warm transition-all duration-200 focus-within:border-primary-900 focus-within:ring-1 focus-within:ring-primary-100/50">
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             className="flex-1 min-w-0 px-3 py-1.5 text-sm bg-transparent outline-none"
-            placeholder="חיפוש המלצות..."
+            aria-label="חיפוש המלצות" placeholder="חיפוש המלצות"
           />
           
           {/* Filters Toggle */}
           <button
-            ref={typeFilterRef}
+            ref={typeFilterRef} aria-haspopup="dialog" aria-label="סינון לפי סוג" aria-expanded={isTypeFilterOpen}
             type="button"
             onClick={() => setIsTypeFilterOpen(!isTypeFilterOpen)}
-            className={`px-2 text-secondary-500 hover:text-primary-500 transition-colors border-r border-secondary-200 ${selectedType ? 'text-primary-600' : ''}`}
+            className={`flex justify-center items-center min-w-11 h-11 text-secondary-700 hover:text-primary-900 transition-colors border-r border-secondary-200 ${selectedType ? 'text-primary-900' : ''}`}
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </button>
 
           {/* Area Filter Toggle */}
           <button
-            ref={areaFilterRef}
+            ref={areaFilterRef} aria-haspopup="dialog" aria-label="סינון לפי אזור" aria-expanded={isAreaFilterOpen}
             type="button"
             onClick={() => setIsAreaFilterOpen(!isAreaFilterOpen)}
-            className={`px-2 text-secondary-500 hover:text-primary-500 transition-colors border-r border-secondary-200 ${selectedArea ? 'text-primary-600' : ''}`}
+            className={`flex justify-center items-center min-w-11 h-11 text-secondary-700 hover:text-primary-900 transition-colors border-r border-secondary-200 ${selectedArea ? 'text-primary-900' : ''}`}
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M12 21s-8-4.5-8-11.8A8 8 0 0112 2a8 8 0 018 7.2c0 7.3-8 11.8-8 11.8z" strokeLinecap="round" strokeLinejoin="round"/>
               <circle cx="12" cy="10" r="3" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
@@ -91,12 +91,12 @@ export function PlaceFilters({
 
           {/* Sort Toggle */}
           <button
-            ref={sortFilterRef}
+            ref={sortFilterRef} aria-haspopup="dialog" aria-label="מיון המלצות" aria-expanded={isSortOpen}
             type="button"
             onClick={() => setIsSortOpen(!isSortOpen)}
-            className={`px-3 text-secondary-500 hover:text-primary-500 transition-colors ${sortBy !== 'newest' ? 'text-primary-600' : ''}`}
+            className={`flex justify-center items-center min-w-11 h-11 text-secondary-700 hover:text-primary-900 transition-colors ${sortBy !== 'newest' ? 'text-primary-900' : ''}`}
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M3 6h18M6 12h12M9 18h6" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </button>
@@ -105,7 +105,7 @@ export function PlaceFilters({
         {/* Results Count */}
         {resultsCount > 0 && (
           <div className={`
-            min-w-[70px] h-7 px-2.5
+            self-start sm:self-center min-w-[70px] h-7 px-2.5
             flex items-center justify-center gap-1.5
             ${resultsCount === 0 
               ? 'bg-yellow-100 text-yellow-700'
@@ -138,10 +138,10 @@ export function PlaceFilters({
                 <circle cx="11" cy="11" r="8"/>
                 <path d="M21 21l-4.35-4.35" strokeLinecap="round" strokeLinejoin="round"/>
               </svg>
-              {searchQuery}
+              <span className="truncate max-w-48">{searchQuery}</span>
               <button
-                onClick={() => onSearchChange('')}
-                className="mr-2 hover:text-secondary-900"
+                aria-label="ניקוי חיפוש" onClick={() => onSearchChange('')}
+                className="mr-1 p-1.5 hover:text-secondary-900"
               >
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round"/>
@@ -154,8 +154,8 @@ export function PlaceFilters({
               {placeTypes.find(t => t.value === selectedType)?.emoji}{' '}
               {placeTypes.find(t => t.value === selectedType)?.label}
               <button
-                onClick={() => onTypeChange('')}
-                className="mr-2 hover:text-secondary-900"
+                aria-label="הסרת סינון סוג" onClick={() => onTypeChange('')}
+                className="mr-1 p-1.5 hover:text-secondary-900"
               >
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round"/>
@@ -167,8 +167,8 @@ export function PlaceFilters({
             <div className="inline-flex items-center bg-secondary-50 text-secondary-700 rounded-full px-3 py-1 text-sm border border-secondary-200">
               📍 {selectedArea}
               <button
-                onClick={() => onAreaChange('')}
-                className="mr-2 hover:text-secondary-900"
+                aria-label="הסרת סינון אזור" onClick={() => onAreaChange('')}
+                className="mr-1 p-1.5 hover:text-secondary-900"
               >
                 <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" strokeLinejoin="round"/>
@@ -184,8 +184,8 @@ export function PlaceFilters({
         <FilterPopup isOpen={isTypeFilterOpen} onClose={() => setIsTypeFilterOpen(false)} triggerRef={typeFilterRef}>
           {placeTypes.map((type) => (
             <button
-              key={type.value}
-              className={`w-full px-4 py-2.5 text-right hover:bg-secondary-50 transition-colors ${selectedType === type.value ? 'bg-primary-50 text-primary-600' : ''}`}
+              key={type.value} aria-pressed={selectedType === type.value}
+              className={`w-full px-4 py-2.5 text-right hover:bg-secondary-50 transition-colors ${selectedType === type.value ? 'bg-primary-50 text-primary-900' : ''}`}
               onClick={() => {
                 onTypeChange(type.value);
                 setIsTypeFilterOpen(false);
@@ -199,8 +199,8 @@ export function PlaceFilters({
         <FilterPopup isOpen={isAreaFilterOpen} onClose={() => setIsAreaFilterOpen(false)} triggerRef={areaFilterRef}>
           {areas.map((area) => (
             <button
-              key={area.value}
-              className={`w-full px-4 py-2.5 text-right hover:bg-secondary-50 transition-colors ${selectedArea === area.value ? 'bg-primary-50 text-primary-600' : ''}`}
+              key={area.value} aria-pressed={selectedArea === area.value}
+              className={`w-full px-4 py-2.5 text-right hover:bg-secondary-50 transition-colors ${selectedArea === area.value ? 'bg-primary-50 text-primary-900' : ''}`}
               onClick={() => {
                 onAreaChange(area.value);
                 setIsAreaFilterOpen(false);
@@ -214,8 +214,8 @@ export function PlaceFilters({
         <FilterPopup isOpen={isSortOpen} onClose={() => setIsSortOpen(false)} triggerRef={sortFilterRef}>
           {sortOptions.map((option) => (
             <button
-              key={option.value}
-              className={`w-full px-4 py-2.5 text-right hover:bg-secondary-50 transition-colors ${sortBy === option.value ? 'bg-primary-50 text-primary-600' : ''}`}
+              key={option.value} aria-pressed={sortBy === option.value}
+              className={`w-full px-4 py-2.5 text-right hover:bg-secondary-50 transition-colors ${sortBy === option.value ? 'bg-primary-50 text-primary-900' : ''}`}
               onClick={() => {
                 onSortChange(option.value);
                 setIsSortOpen(false);

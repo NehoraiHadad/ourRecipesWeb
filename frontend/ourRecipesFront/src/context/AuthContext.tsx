@@ -1,5 +1,7 @@
 "use client"
-import React, { createContext, useContext, useState, ReactNode, useCallback } from 'react';
+import React, { createContext, useContext, useState, ReactNode, useEffect } from 'react';
+import { activateOfflineAccount } from '@/services/offlineRecipes';
+import { useShoppingSync } from '@/hooks/useShoppingSync';
 import { authService } from '@/services/authService';
 import type { User } from '@/types/auth';
 
@@ -34,30 +36,45 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     user: null
   });
 
-  const checkAuth = useCallback(async () => {
-    try {
-      const response = await authService.validate();
+  const account = authState.user ? String(authState.user.id) : null;
+  useShoppingSync(account, authState.isLoading);
+  useEffect(() => {
+    // A connection failure is not a sign-out. Preserve explicitly saved copies.
+    if (!authState.isLoading && !authState.error) activateOfflineAccount(account);
+  }, [account, authState.isLoading, authState.error]);
+
+  useEffect(() => {
+    let current = true;
+    async function checkAuth() {
+      try {
+        const response = await authService.validate();
       
-      setAuthState({
-        isAuthenticated: response.authenticated,
-        canEdit: response.canEdit,
-        isLoading: false,
-        error: null,
-        user: response.user_id ? {
-          id: response.user_id,
-          name: response.name || '',
-          type: (response.type as "guest" | "telegram") || null
-        } : null
-      });
-    } catch (error) {
-      setAuthState({
-        isAuthenticated: false,
-        canEdit: false,
-        isLoading: false,
-        error: 'Failed to verify authentication',
-        user: null
-      });
+        if (!current) return;
+        setAuthState(prev => prev.isLoading ? ({
+          isAuthenticated: response.authenticated,
+          canEdit: response.canEdit,
+          isLoading: false,
+          error: null,
+          user: response.user_id ? {
+            id: response.user_id,
+            name: response.name || '',
+            type: (response.type as "guest" | "telegram") || null
+          } : null
+        }) : prev);
+      } catch (error) {
+        if (!current) return;
+        const expired = (error as { status?: number })?.status === 401;
+        setAuthState(prev => prev.isLoading ? ({
+          isAuthenticated: false,
+          canEdit: false,
+          isLoading: false,
+          error: expired ? null : 'Failed to verify authentication',
+          user: null
+        }) : prev);
+      }
     }
+    void checkAuth();
+    return () => { current = false; };
   }, []);
 
   return (

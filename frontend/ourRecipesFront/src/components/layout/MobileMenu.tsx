@@ -1,167 +1,52 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { cn } from '@/utils/cn'
-import { useFont } from '@/context/FontContext'
-import { FeatureIndicator } from '@/components/ui/FeatureIndicator'
 import { FontSwitcher } from '@/components/FontSwitcher'
+import { Navigation } from './Navigation'
 
 interface MobileMenuProps {
   isOpen: boolean
   onClose: () => void
   canEdit: boolean
+  authenticated: boolean
   onLogout: () => void
 }
 
-export function MobileMenu({ 
-  isOpen, 
-  onClose,
-  canEdit,
-  onLogout
-}: MobileMenuProps) {
-  const { currentFont, setFont, fonts } = useFont();
-  const [isFontSectionOpen, setIsFontSectionOpen] = useState(false);
-
-  const selectedFont = fonts.find(f => f.id === currentFont);
+export function MobileMenu({ isOpen, onClose, canEdit, authenticated, onLogout }: MobileMenuProps) {
+  const drawer = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const panel = drawer.current
+    if (!panel || !isOpen) return
+    const desktop = window.matchMedia('(min-width: 1024px)')
+    const resize = () => { if (desktop.matches) onClose() }
+    desktop.addEventListener('change', resize)
+    panel.showModal()
+    return () => {
+      desktop.removeEventListener('change', resize)
+      panel.close()
+    }
+  }, [isOpen, onClose])
 
   return (
-    <>
-      {/* Backdrop */}
-      <div 
-        className={cn(
-          'fixed inset-0 bg-black/50 z-40 transition-opacity duration-200',
-          isOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'
-        )}
-        onClick={onClose}
-      />
-
-      {/* Menu */}
-      <div 
-        className={cn(
-          'fixed inset-y-0 right-0 w-64 bg-white shadow-lg z-50 transform transition-all duration-200 ease-in-out overflow-hidden',
-          isOpen 
-            ? 'translate-x-0 opacity-100' 
-            : 'translate-x-full opacity-0 pointer-events-none'
-        )}
-      >
-        <div className="h-full flex flex-col">
-          {/* Header */}
-          <div className="p-4 border-b border-secondary-100">
-            <button 
-              onClick={onClose}
-              className="mr-auto p-2 text-secondary-600 hover:text-secondary-900 transition-colors duration-200 rounded-full hover:bg-secondary-100"
-              aria-label="סגור תפריט"
-            >
-              <svg 
-                xmlns="http://www.w3.org/2000/svg" 
-                fill="none" 
-                viewBox="0 0 24 24" 
-                strokeWidth={1.5} 
-                stroke="currentColor" 
-                className="w-6 h-6"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-
-          {/* Scrollable Content */}
-          <div className="flex-1 overflow-y-auto">
-            <nav className="p-4 space-y-2">
-              {/* Navigation Links */}
-              <Link 
-                href="/" 
-                className="block text-secondary-600 hover:text-secondary-900 transition-all duration-200 py-2 px-3 rounded-md hover:bg-secondary-50"
-                onClick={onClose}
-              >
-                מתכונים
-              </Link>
-
-              <FeatureIndicator
-                featureId="places-info"
-              >
-                <Link
-                  href="/places"
-                  className="flex items-center px-4 py-2 text-secondary-600 hover:bg-secondary-50"
-                  onClick={onClose}
-                >
-                  מקומות
-                </Link>
-              </FeatureIndicator>
-
-              <FeatureIndicator
-                featureId="menu-planner"
-              >
-                <Link
-                  href="/menus"
-                  className="flex items-center px-4 py-2 text-secondary-600 hover:bg-secondary-50"
-                  onClick={onClose}
-                >
-                  תפריטים
-                </Link>
-              </FeatureIndicator>
-
-              {/* Font Selection */}
-              <div className="mt-4 pt-4 border-t border-secondary-100">
-                <FeatureIndicator featureId="font-selection">
-                  <button
-                    onClick={() => setIsFontSectionOpen(!isFontSectionOpen)}
-                    className="w-full flex items-center justify-between px-3 py-2 text-secondary-700 hover:bg-secondary-50 rounded-md transition-colors"
-                  >
-                    <span className="text-sm font-medium">סגנון כתב</span>
-                    <svg
-                      className={`w-5 h-5 transition-transform duration-200 ${
-                        isFontSectionOpen ? 'rotate-180' : ''
-                      }`}
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                    </svg>
-                  </button>
-                </FeatureIndicator>
-
-                {/* Font Options */}
-                <div className={`
-                  mt-2 transition-all duration-200 overflow-hidden
-                  ${isFontSectionOpen ? 'max-h-[60vh] opacity-100' : 'max-h-0 opacity-0'}
-                `}>
-                  <FontSwitcher 
-                    variant="menu" 
-                    onSelect={() => setIsFontSectionOpen(false)} 
-                  />
-                </div>
-              </div>
-
-              {/* Admin Section */}
-              {canEdit && (
-                <div className="mt-4 pt-4 border-t border-secondary-100">
-                  <Link 
-                    href="/manage" 
-                    className="block text-secondary-600 hover:text-secondary-900 transition-all duration-200 py-2 px-3 rounded-md hover:bg-secondary-50"
-                    onClick={onClose}
-                  >
-                    ניהול מתכונים
-                  </Link>
-                </div>
-              )}
-            </nav>
-          </div>
-
-          {/* Footer */}
-          <div className="p-4 border-t border-secondary-100">
-            <button
-              className="w-full text-right text-red-600 hover:text-red-700 transition-all duration-200 py-2 px-3 rounded-md hover:bg-red-50"
-              onClick={() => {
-                onLogout();
-                onClose();
-              }}
-            >
-              התנתק
-            </button>
-          </div>
+    <dialog id="navigation-drawer" ref={drawer} aria-labelledby="navigation-title"
+      className="navigation-drawer fixed inset-y-0 right-0 left-auto m-0 h-full max-h-full w-80 max-w-[92vw] bg-white text-secondary-900 shadow-xl backdrop:bg-secondary-900/40"
+      onCancel={onClose} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+      <div className="flex min-h-full flex-col">
+        <div className="flex items-center justify-between border-b px-5 py-3">
+          <h2 id="navigation-title" className="text-lg text-primary-900">המתכונים שלנו</h2>
+          <button onClick={onClose} aria-label="סגור תפריט" className="w-11 h-11 rounded-full bg-secondary-50 text-2xl">×</button>
+        </div>
+        <Navigation canEdit={canEdit} onNavigate={onClose} />
+        <details className="border-y">
+          <summary className="cursor-pointer p-5 font-medium">העדפות תצוגה</summary>
+          <FontSwitcher variant="menu" />
+        </details>
+        <div className="mt-auto p-5">
+          {authenticated
+            ? <button className="w-full min-h-11 text-red-700 rounded-xl bg-red-50"
+                onClick={() => { onClose(); onLogout() }}>התנתק</button>
+            : <Link className="block p-3 text-primary-900" href="/login" onClick={onClose}>התחבר</Link>}
         </div>
       </div>
-    </>
-  );
-} 
+    </dialog>
+  )
+}

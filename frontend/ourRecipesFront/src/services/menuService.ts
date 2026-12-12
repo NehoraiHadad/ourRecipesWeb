@@ -50,7 +50,7 @@ export class MenuService {
   /**
    * Save menu to database after user confirms the preview
    */
-  static async saveMenu(preview: MenuPreview, preferences: MenuGenerationRequest): Promise<ApiResponse<{
+  static async saveMenu(preview: MenuPreview, preferences: MenuGenerationRequest, saveId?: string): Promise<ApiResponse<{
     menu: Menu;
     shopping_list: ShoppingList;
   }>> {
@@ -60,6 +60,7 @@ export class MenuService {
       menu: Menu;
       shopping_list: ShoppingList;
     }>>(this.BASE_PATH, {
+      saveId,
       preview,
       preferences
     }, { timeout: 60000 });
@@ -68,20 +69,17 @@ export class MenuService {
   /**
    * Get all menus for the current user
    */
-  static async getUserMenus(): Promise<ApiResponse<Menu[]>> {
-    // `GET /api/menus` answers `{ data, pagination }` with a default page size
-    // of 20 — ask for the route's maximum so the list shows every menu (Flask
-    // returned all of them). Unlike the single menu route it serves raw rows —
-    // `dietary_type` still carries the Prisma enum casing, which the UI's
-    // label map expects in lower case.
-    const response = await apiService.get<{ data: Menu[] }>(`${this.BASE_PATH}?pageSize=100`);
+  static async getUserMenus(page = 1) {
+    const response = await apiService.get<{ data: Menu[]; pagination?: { totalPages: number } }>(
+      `${this.BASE_PATH}?pageSize=24&page=${page}`
+    );
     const menus = (response?.data ?? []).map((menu) => ({
       ...menu,
       dietary_type: menu.dietary_type
         ? (String(menu.dietary_type).toLowerCase() as Menu['dietary_type'])
         : menu.dietary_type
     }));
-    return { menus };
+    return { menus, hasMore: page < (response.pagination?.totalPages ?? page) };
   }
 
   /**
@@ -181,12 +179,13 @@ export class MenuService {
    */
   static async updateShoppingItemStatus(
     itemId: number,
-    isChecked: boolean
+    isChecked: boolean,
+    atHome = false
   ): Promise<ApiResponse<any>> {
     // Standalone route, not nested under `/menus`.
     return apiService.patch<ApiResponse<any>>(
       `${this.SHOPPING_LIST_ITEMS_PATH}/${itemId}`,
-      { is_checked: isChecked }
+      { is_checked: isChecked, ...(atHome ? { at_home: true } : {}) }
     );
   }
 

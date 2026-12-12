@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import React from 'react';
 import { LightbulbIcon, ChartBarIcon } from '@/components/ui/icons';
 import { ClockIcon } from '@/components/ui/ClockIcon';
@@ -21,55 +22,50 @@ interface MealCourseCardProps {
 
 export const MealCourseCard: React.FC<MealCourseCardProps> = ({ course, onOpenRecipe, actions }) => {
   const recipe = course.recipe;
-  const clickable = Boolean(onOpenRecipe);
+  const title = recipe?.title || 'מתכון לא זמין';
+  const duration = recipe?.cooking_time || recipe?.preparation_time;
+  const canOpen = Boolean(onOpenRecipe && recipe?.telegram_id);
 
   return (
-    <div
-      className={`flex items-start gap-4 p-4 bg-secondary-50 rounded-lg hover:bg-secondary-100 transition-colors${
-        clickable ? ' cursor-pointer' : ''
-      }`}
-      onClick={clickable ? () => onOpenRecipe?.(recipe?.telegram_id) : undefined}
-    >
-      {recipe?.image_url && (
-        <img src={recipe.image_url} alt={recipe.title} className="w-20 h-20 object-cover rounded-md" />
-      )}
-      <div className="flex-1">
-        <h3
-          className={`text-lg font-semibold text-secondary-800${
-            clickable ? ' hover:text-primary-600 transition-colors' : ''
-          }`}
-        >
-          {recipe?.title || 'מתכון לא זמין'}
-        </h3>
-        {course.course_type && <p className="text-sm text-secondary-500 mt-1">{course.course_type}</p>}
-        {course.ai_reason && (
-          <p className="text-sm text-secondary-600 mt-1 flex items-start gap-1">
-            <LightbulbIcon size="xs" className="flex-shrink-0 mt-0.5" />
-            <span>{course.ai_reason}</span>
-          </p>
+    <article className="relative rounded-xl border border-secondary-200 bg-white p-3 sm:p-4">
+      <div className="flex items-start gap-3">
+        {recipe?.image_url && (
+          <Image unoptimized width={80} height={80} src={recipe.image_url} alt=""
+            className="h-16 w-16 rounded-xl object-cover sm:h-20 sm:w-20" />
         )}
-        <div className="flex gap-3 mt-2 text-xs text-secondary-500">
-          {recipe?.cooking_time && (
-            <span className="flex items-center gap-1">
-              <ClockIcon className="w-3 h-3" />
-              {recipe.cooking_time} דק׳
-            </span>
-          )}
-          {recipe?.difficulty && (
-            <span className="flex items-center gap-1">
+        <div className="min-w-0 flex-1">
+          {course.course_type && <p className="text-sm text-secondary-700">{course.course_type}</p>}
+          <h3 className="text-lg font-semibold">
+            {canOpen ? (
+              <button type="button" onClick={() => onOpenRecipe?.(recipe?.telegram_id)}
+                className="text-right text-primary-900 underline decoration-primary-300 underline-offset-4 hover:decoration-primary-900 after:absolute after:inset-0">
+                {title}
+              </button>
+            ) : title}
+          </h3>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-sm text-secondary-700">
+            {!!duration && <span className="flex items-center gap-1">
+              <ClockIcon className="w-4 h-4" />
+              {duration} דק׳ {recipe?.cooking_time ? 'בישול' : 'הכנה'}
+            </span>}
+            {recipe?.difficulty && <span className="flex items-center gap-1">
               <ChartBarIcon size="xs" />
               {recipe.difficulty}
-            </span>
-          )}
-          {recipe?.servings && <span>👥 {recipe.servings} מנות</span>}
+            </span>}
+            {!!recipe?.servings && <span>{recipe.servings} מנות במקור</span>}
+          </div>
         </div>
       </div>
-      {actions && (
-        <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
-          {actions}
-        </div>
+      {course.ai_reason && (
+        <p className="text-sm text-secondary-700 mt-3 flex items-start gap-2">
+          <LightbulbIcon size="xs" className="flex-shrink-0 mt-0.5" />
+          {course.ai_reason}
+        </p>
       )}
-    </div>
+      {actions && <div role="group" aria-label={title} className="relative flex flex-wrap gap-2 mt-3">
+        {actions}
+      </div>}
+    </article>
   );
 };
 

@@ -50,6 +50,8 @@ export const mockRecipe: Recipe = {
  * Mock menu
  */
 export const mockMenu: Menu = {
+  shopping_link_hash: null,
+  save_fingerprint: null,
   id: 1,
   user_id: 'user123',
   telegram_message_id: 67890,

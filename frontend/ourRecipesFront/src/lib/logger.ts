@@ -43,6 +43,12 @@ export const logger = pino({
     paths: [
       'password',
       'token',
+      'shareToken',
+      'shareProof',
+      'req.headers["x-recipe-share"]',
+      'req.headers["x-menu-share"]',
+      '*.shareToken',
+      'share_token',
       'apiKey',
       'secret',
       '*.password',

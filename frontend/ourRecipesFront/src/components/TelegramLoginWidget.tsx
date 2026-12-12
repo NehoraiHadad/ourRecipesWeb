@@ -1,21 +1,23 @@
-import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { useNotification } from "@/context/NotificationContext";
-import { authService } from "@/services/authService";
-import { ApiError } from "@/services/apiService";
+import { useEffect, useState } from "react";
 
-const TelegramLoginWidget: React.FC = () => {
-  const router = useRouter();
-  const { addNotification } = useNotification();
-  const [isLoading, setIsLoading] = useState(false);
-  const maxRetries = 3;
+type TelegramCallback = (user: Record<string, unknown>) => void;
+
+export default function TelegramLoginWidget({ onLogin, disabled }: { onLogin: TelegramCallback; disabled: boolean }) {
+  const [widget, setWidget] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const target = window as Window & { handleTelegramAuth?: TelegramCallback };
+    target.handleTelegramAuth = onLogin;
+    return () => { delete target.handleTelegramAuth; };
+  }, [onLogin]);
 
   useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_TELEGRAM_BOT) return;
     const script = document.createElement("script");
     script.src = "https://telegram.org/js/telegram-widget.js?7";
     script.setAttribute(
       "data-telegram-login",
-      process.env.NEXT_PUBLIC_TELEGRAM_BOT || "default_bot"
+      process.env.NEXT_PUBLIC_TELEGRAM_BOT
     );
     script.setAttribute("data-size", "large");
     script.setAttribute("data-radius", "10");
@@ -24,108 +26,42 @@ const TelegramLoginWidget: React.FC = () => {
     script.setAttribute("data-onauth", "handleTelegramAuth(user)");
     script.async = true;
 
-    const container = document.getElementById("telegram-widget-container");
-    container?.appendChild(script);
-
-    return () => {
-      container?.removeChild(script);
-    };
-  }, [router]);
-
-  useEffect(() => {
-    (window as any).handleTelegramAuth = (user: any) => {
-      console.group('Telegram Auth Process');
-      console.log('Telegram Auth Data:', {
-        id: user.id,
-        first_name: user.first_name,
-        username: user.username,
-        auth_date: new Date(user.auth_date * 1000).toISOString(),
-        userAgent: navigator.userAgent,
-        platform: navigator.platform,
-        timestamp: new Date().toISOString()
-      });
-      handleContinue(user);
-      console.groupEnd();
-    };
-  }, []);
-
-  const handleContinue = async (user: any, retryCount = 0) => {
-    setIsLoading(true);
-    console.group('Telegram Login Process');
-    console.log('Attempt Details:', {
-      retryCount,
-      maxRetries,
-      timestamp: new Date().toISOString()
+    const container = document.getElementById('telegram-widget-container');
+    setWidget('loading');
+    const timeout = setTimeout(() => setWidget('failed'), 10000);
+    const observer = new MutationObserver(() => {
+      const frame = container?.querySelector('iframe');
+      if (frame) frame.onload = () => {
+        clearTimeout(timeout);
+        setWidget('ready');
+      };
     });
+    if (container) observer.observe(container, { childList: true });
+    script.onerror = () => { clearTimeout(timeout); setWidget('failed'); };
+    container?.appendChild(script);
+    return () => {
+      clearTimeout(timeout);
+      observer.disconnect();
+      script.onerror = null;
+      const frame = container?.querySelector('iframe');
+      if (frame) frame.onload = null;
+      container?.replaceChildren();
+    };
+  }, [attempt]);
 
-    try {
-      const response = await authService.login(user);
-
-      console.log('Login Success');
-      console.log('Cookies:', {
-        raw: document.cookie,
-        parsed: document.cookie.split(';').reduce((acc, cookie) => {
-          const [key, value] = cookie.split('=').map(c => c.trim());
-          return { ...acc, [key]: value };
-        }, {})
-      });
-
-      addNotification({
-        type: 'success',
-        message: 'התחברת בהצלחה!',
-        duration: 3000
-      });
-
-      router.push("/");
-    } catch (error) {
-      console.error('Login Error:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : undefined,
-        retryCount,
-        timestamp: new Date().toISOString()
-      });
-
-      // Check if it's a timeout error
-      const isTimeoutError =
-        (error instanceof ApiError && error.status === 408) ||
-        (error instanceof Error && error.message.includes('timeout'));
-
-      if (retryCount < maxRetries) {
-        console.log(`Retrying... Attempt ${retryCount + 1} of ${maxRetries}`);
-        setTimeout(() => handleContinue(user, retryCount + 1), 1000);
-      } else {
-        // Show specific message for timeout errors
-        if (isTimeoutError) {
-          addNotification({
-            type: 'error',
-            message: 'השרת מתעורר מהשינה... זה לוקח כדקה. אנא נסה שוב בעוד דקה.',
-            duration: 8000
-          });
-        } else {
-          addNotification({
-            type: 'error',
-            message: error instanceof Error ? error.message : 'שגיאה בהתחברות',
-            duration: 5000
-          });
-        }
-      }
-    } finally {
-      setIsLoading(false);
-      console.groupEnd();
-    }
-  };
+  if (!process.env.NEXT_PUBLIC_TELEGRAM_BOT) {
+    return <p role="status" className="text-center text-secondary-700 text-sm">כניסה דרך טלגרם אינה זמינה כרגע</p>;
+  }
 
   return (
-    <div className="flex flex-col items-center justify-center my-2">
-      <div id="telegram-widget-container" />
-      {isLoading && (
-        <div className="mt-2 text-sm text-secondary-600 flex items-center gap-2">
-          <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-secondary-600" />
-          מתחבר...
-        </div>
-      )}
+    <div className="flex flex-col items-center justify-center rounded-xl bg-primary-50 p-3">
+      <div id="telegram-widget-container" hidden={disabled || widget === 'failed'} className="max-w-full overflow-auto" />
+      {widget === 'loading' && <p role="status">טוענים את טלגרם…</p>}
+      {widget === 'failed' && <div role="alert" className="text-center text-secondary-800">
+        <p>לא הצלחנו לטעון את טלגרם</p>
+        <button className="underline text-primary-900 min-h-11" disabled={disabled}
+          onClick={() => retry(n => n + 1)}>לנסות שוב</button>
+      </div>}
     </div>
   );
-};
-
-export default TelegramLoginWidget;
+}

@@ -19,7 +19,7 @@ export async function GET(
   try {
     const shareToken = params.token;
 
-    logger.debug({ shareToken }, 'Fetching shared menu');
+    logger.debug({}, 'Fetching shared menu');
 
     // Get menu by share token (must be public)
     const menu = await prisma.menu.findFirst({
@@ -27,30 +27,22 @@ export async function GET(
         share_token: shareToken,
         is_public: true  // Only public menus can be shared
       },
-      include: {
-        ...menuMealsInclude,
-        shopping_list_items: {
-          orderBy: [
-            { category: 'asc' },
-            { ingredient_name: 'asc' }
-          ]
-        }
-      }
+      include: menuMealsInclude
     });
 
     if (!menu) {
-      logger.warn({ shareToken }, 'Shared menu not found');
+      logger.warn({}, 'Shared menu not found');
       throw NotFoundError('Menu not found or not shared');
     }
 
-    logger.info({ menuId: menu.id, shareToken }, 'Shared menu fetched');
+    logger.info({ menuId: menu.id }, 'Shared menu fetched');
 
     // Serialized like the authenticated menu routes — the UI expects Flask's
     // lowercase enum values (`dietary_type: 'meat'`, `difficulty: 'easy'`).
-    return successResponse({
-      ...serializeMenu(menu as MenuRow),
-      shopping_list_items: menu.shopping_list_items
-    });
+    const data = serializeMenu(menu as MenuRow);
+    delete data.user_id;
+    delete data.share_token;
+    return successResponse(data);
   } catch (error) {
     return handleApiError(error);
   }

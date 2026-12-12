@@ -29,11 +29,11 @@ export async function DELETE(
     const meal = await prisma.menuMeal.findUnique({ where: { id: mealId }, select: { id: true, menu_id: true } });
     if (!meal || meal.menu_id !== menuId) throw NotFoundError('Meal not found');
 
-    await prisma.menuMeal.delete({ where: { id: mealId } });
-
-    // Regenerate shopping list (Flask's `generate_shopping_list` clears existing items first).
-    await prisma.shoppingListItem.deleteMany({ where: { menu_id: menuId } });
-    const shoppingList = await generateShoppingList(menuId);
+    const shoppingList = await prisma.$transaction(async tx => {
+      await tx.menuMeal.delete({ where: { id: mealId } });
+      const shoppingList = await generateShoppingList(menuId, tx);
+      return shoppingList;
+    }, { isolationLevel: 'Serializable' });
 
     logger.info({ menuId, mealId }, 'Meal deleted from menu');
 

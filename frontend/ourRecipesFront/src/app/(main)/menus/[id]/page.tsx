@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { menuService } from '@/services/menuService';
 import { useNotification } from '@/context/NotificationContext';
@@ -13,19 +13,13 @@ export default function MenuDetailPage() {
   const router = useRouter();
   const { addNotification } = useNotification();
 
-  const menuId = parseInt(params.id as string);
+  const menuId = /^\d+$/.test(String(params.id)) ? Number(params.id) : NaN;
 
   const [menu, setMenu] = useState<Menu | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
 
-  useEffect(() => {
-    if (menuId) {
-      loadMenu();
-    }
-  }, [menuId]);
-
-  const loadMenu = async () => {
+  const loadMenu = useCallback(async () => {
     setLoading(true);
     setError('');
 
@@ -44,7 +38,16 @@ export default function MenuDetailPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [menuId, addNotification]);
+
+  useEffect(() => {
+    if (menuId) {
+      loadMenu();
+    } else {
+      setLoading(false);
+      setMenu(null);
+    }
+  }, [loadMenu, menuId]);
 
   const handleMenuUpdated = (updatedMenu: Menu) => {
     setMenu(updatedMenu);
@@ -56,7 +59,7 @@ export default function MenuDetailPage() {
 
   if (loading) {
     return (
-      <div className="h-[calc(100dvh-52px)] flex justify-center items-center">
+      <div className="h-full flex justify-center items-center">
         <Spinner />
       </div>
     );
@@ -64,7 +67,7 @@ export default function MenuDetailPage() {
 
   if (error || !menu) {
     return (
-      <div className="h-[calc(100dvh-52px)] flex flex-col justify-center items-center">
+      <div className="h-full flex flex-col justify-center items-center">
         <div className="text-6xl mb-4">😕</div>
         <h2 className="text-2xl font-bold text-secondary-800 mb-2">
           {error || 'תפריט לא נמצא'}

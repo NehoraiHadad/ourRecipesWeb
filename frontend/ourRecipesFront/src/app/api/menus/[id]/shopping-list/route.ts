@@ -30,6 +30,7 @@ interface GroupedItem {
   id: number;
   ingredient_name: string;
   quantity: string | null;
+  at_home?: boolean;
   is_checked: boolean;
   notes: string | null;
 }
@@ -81,6 +82,7 @@ export async function GET(
         id: item.id,
         ingredient_name: item.ingredient_name,
         quantity: item.quantity,
+        ...(item.at_home ? { at_home: true } : {}),
         is_checked: item.is_checked,
         notes: item.notes
       });

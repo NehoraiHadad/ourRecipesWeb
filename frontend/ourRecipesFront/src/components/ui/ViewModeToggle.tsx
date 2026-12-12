@@ -15,18 +15,19 @@ export function ViewModeToggle({ viewMode, onViewModeChange }: ViewModeTogglePro
           <Button
             variant="ghost"
             size="sm"
+            aria-pressed={viewMode === 'grid'}
             onClick={() => onViewModeChange('grid')}
             className={`
-              rounded-md w-8 h-8 p-0 flex items-center justify-center
+              rounded-md w-11 h-11 p-0 flex items-center justify-center
               ${viewMode === 'grid'
-                ? 'text-primary-600 bg-primary-50' 
-                : 'text-secondary-400 hover:bg-secondary-50 hover:text-secondary-600'
+                ? 'text-primary-900 bg-primary-100'
+                : 'text-secondary-700 hover:bg-secondary-50 hover:text-secondary-600'
               }
               transition-all duration-200
             `}
-            title="תצוגת גריד"
+            title="תצוגת כרטיסים"
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
               <path 
                 strokeLinecap="round" 
                 strokeLinejoin="round" 
@@ -38,18 +39,19 @@ export function ViewModeToggle({ viewMode, onViewModeChange }: ViewModeTogglePro
           <Button
             variant="ghost"
             size="sm"
+            aria-pressed={viewMode === 'list'}
             onClick={() => onViewModeChange('list')}
             className={`
-              rounded-md w-8 h-8 p-0 flex items-center justify-center
+              rounded-md w-11 h-11 p-0 flex items-center justify-center
               ${viewMode === 'list'
-                ? 'text-primary-600 bg-primary-50' 
-                : 'text-secondary-400 hover:bg-secondary-50 hover:text-secondary-600'
+                ? 'text-primary-900 bg-primary-100'
+                : 'text-secondary-700 hover:bg-secondary-50 hover:text-secondary-600'
               }
               transition-all duration-200
             `}
             title="תצוגת רשימה"
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor">
               <path 
                 strokeLinecap="round" 
                 strokeLinejoin="round" 

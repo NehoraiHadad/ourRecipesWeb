@@ -135,12 +135,22 @@ export function stepClarification(recipe: ActiveRecipe, step: number, question: 
     }
     if (!amounts) return 'בשלב הזה לא מפורט מה לערבב. ההוראה היא ' + current.map(a => a.source).join(', ') + '.';
   }
-  const detail = /^(?:כמה זמן|לכמה זמן|באיזו טמפרטורה|באיזה חום|על איזה חום)(?: (?:צריך |כדאי )?(לטגן|לאפות|לבשל))?$/.exec(question);
+  const detail = /^(כמה זמן|לכמה זמן|לכמה דקות|כמה דקות|באיזו טמפרטורה|באיזה חום|על איזה חום|על כמה מעלות|בכמה מעלות)(?: (?:צריך |כדאי )?(לטגן|לאפות|לבשל|מטגנים|אופים|מבשלים))?(?: את זה)?$/.exec(question);
   if (detail) {
-    const action = detail[1] ? current.find(a => a.source.includes(detail[1]!)) : current.length === 1 ? current[0] : undefined;
-    if (!action) return;
-    const time = question.includes('זמן');
-    const provided = time ? /(?:דקות|דקה|דק[׳']|שניות|שעות|שעה|שעתיים)/ : /(?:מעלות|חום (?:גבוה|נמוך|בינוני)|אש (?:גבוהה|נמוכה|בינונית))/;
+    const time = /זמן|דקות/.test(detail[1]);
+    const provided = time ? /(?:דקות|דקה|דק[׳']|שניות|שנייה|שניה|שעות|שעה|שעתיים)/ : /(?:מעלות|\d\s*°|חום (?:גבוה|נמוך|בינוני)|אש (?:גבוהה|נמוכה|בינונית))/;
+    const verb = detail[2];
+    const operation = /^(לאפות|אופים)$/.test(verb) ? /(?:^|\s)(?:לאפות|אופים|אפו)(?=\s|$|[.,])/ :
+      /^(לטגן|מטגנים)$/.test(verb) ? /(?:^|\s)(?:לטגן|מטגנים|טגנו)(?=\s|$|[.,])/ :
+        /(?:^|\s)(?:לבשל|מבשלים|בשלו)(?=\s|$|[.,])/;
+    const candidates = verb ? current.filter(a => operation.test(a.source)) : current;
+    if (!candidates.length) return;
+    if (candidates.length > 1) {
+      const specified = candidates.filter(a => provided.test(a.source));
+      if (specified.length) return 'לפי ההוראות בשלב הזה, ' + specified.map(a => a.source).join('. ') + '.';
+      return (time ? 'משך הזמן' : 'החום') + ' לא מצוין בשלב הזה.';
+    }
+    const action = candidates[0];
     if (!time && !provided.test(action.source) && /^(?:לאפות|אופים)/.test(action.source)) {
       const oven = recipe.actions.slice(0, recipe.actions.indexOf(action)).reverse()
         .find(a => /תנור/.test(a.source) && /לחמם|מחממים|חום|להנמיך|להעלות|לכבות/.test(a.source));

@@ -20,6 +20,7 @@
  * Port of `POST /menus/save` (`routes/menus.py::save_menu`) — see the
  * deviations note at the bottom of this file for the path decision.
  */
+import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { PLANNABLE_RECIPE } from '@/lib/recipes/visibility';
@@ -29,8 +30,8 @@ import {
 import { handleApiError, BadRequestError } from '@/lib/utils/api-errors';
 import { parsePaginationParams } from '@/lib/utils/api-validation';
 import { logger } from '@/lib/logger';
-import { requireAuth, authErrorResponse, GUEST_ID_PREFIX } from '@/lib/auth';
-import { generateShoppingList } from '@/lib/services/shoppingListService';
+import { requireAuth, authErrorResponse } from '@/lib/auth';
+import { generateShoppingList, readShoppingList } from '@/lib/services/shoppingListService';
 import {
   generateShareToken,
   menuMealsInclude,
@@ -61,9 +62,7 @@ export async function GET(request: NextRequest) {
     const menus = (await prisma.menu.findMany({
       where,
       include: menuMealsInclude,
-      orderBy: {
-        created_at: 'desc'
-      },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       skip,
       take
     })) as MenuRow[];
@@ -103,6 +102,7 @@ interface SaveMenuMealInput {
 }
 
 interface SaveMenuInput {
+  saveId?: string;
   /**
    * `ai_reasoning` is the canonical name (shared with the saved menu and the
    * `MenuPreview` wire type); `reasoning` is the pre-2026-08-26 preview field,
@@ -135,25 +135,46 @@ export async function POST(request: NextRequest) {
       throw BadRequestError('Missing preview or preferences');
     }
 
+    if (body.saveId !== undefined && (typeof body.saveId !== 'string' ||
+        !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.saveId))) {
+      throw BadRequestError('Invalid save ID');
+    }
+    // Retries from this preview share a key. Separate users, edited payloads
+    // and intentional duplicates each create independent menus.
+    const fingerprint = body.saveId
+      ? createHash('sha256').update(JSON.stringify([userId, body.saveId, body.preview, body.preferences])).digest('hex')
+      : null;
     const menuPlan = body.preview;
     const preferences = body.preferences;
 
     logger.info({ userId, name: preferences.name }, 'Saving menu');
 
-    // Guest users' menus are public by default; authenticated users' are private by default
-    // (port of `_create_menu_from_plan`'s is_guest / is_public logic).
-    const isPublic = userId.startsWith(GUEST_ID_PREFIX);
+    const servings = preferences.servings ?? 4;
+    if (!Number.isInteger(servings) || servings < 1 || servings > 50) {
+      throw BadRequestError('מספר הסועדים חייב להיות בין 1 ל־50');
+    }
 
-    const menuId = await prisma.$transaction(async (tx) => {
+    const { menu, shoppingList, replayed } = await prisma.$transaction(async (tx) => {
+      if (fingerprint) {
+        // Serialize concurrent attempts before inspecting the latest committed row.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${fingerprint}, 0))`;
+        const existing = await tx.menu.findUnique({
+          where: { save_fingerprint: fingerprint, user_id: userId }, include: menuMealsInclude
+        });
+        if (existing) {
+          return { menu: existing as MenuRow, shoppingList: await readShoppingList(existing.id, tx), replayed: true };
+        }
+      }
       const menu = await tx.menu.create({
         data: {
           user_id: userId,
+          save_fingerprint: fingerprint,
           name: preferences.name || 'תפריט חדש',
           event_type: preferences.event_type,
           description: preferences.description,
-          total_servings: preferences.servings ?? 4,
+          total_servings: servings,
           dietary_type: parseDietaryType(preferences.dietary_type),
-          is_public: isPublic,
+          is_public: false,
           share_token: generateShareToken(),
           ai_reasoning: menuPlan.ai_reasoning ?? menuPlan.reasoning,
           generation_prompt: JSON.stringify(preferences)
@@ -196,29 +217,25 @@ export async function POST(request: NextRequest) {
               recipe_id: recipeData.recipe_id,
               course_type: recipeData.course_type,
               course_order: recipeData.course_order ?? 0,
-              servings: preferences.servings,
+              servings,
               ai_reason: recipeData.ai_reason
             }
           });
         }
       }
 
-      return menu.id;
-    });
-
-    // Reload with the full meal/recipe tree (mirrors the Flask handler's post-commit `Menu.query.get`).
-    const menu = (await prisma.menu.findUniqueOrThrow({
-      where: { id: menuId },
-      include: menuMealsInclude
-    })) as MenuRow;
-
-    const shoppingList = await generateShoppingList(menu.id);
+      const saved = await tx.menu.findUniqueOrThrow({
+        where: { id: menu.id }, include: menuMealsInclude
+      });
+      const shoppingList = await generateShoppingList(menu.id, tx);
+      return { menu: saved as MenuRow, shoppingList, replayed: false };
+    }, { timeout: 15000 });
 
     logger.info({ menuId: menu.id }, 'Menu saved');
 
     return Response.json(
       { success: true, menu: serializeMenu(menu), shopping_list: shoppingList },
-      { status: 201 }
+      { status: replayed ? 200 : 201 }
     );
   } catch (error) {
     logger.error({ error }, 'Failed to save menu');

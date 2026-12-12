@@ -10,6 +10,7 @@
  * to `null`), this throws on failure: callers here are AI-generation flows
  * that must decide their own fallback (e.g. degrade to direct Gemini).
  */
+import { remainingMs } from './imageDeadline';
 import { put } from '@vercel/blob';
 import { logger } from '@/lib/logger';
 
@@ -33,35 +34,57 @@ const FETCH_TIMEOUT_MS = 30_000;
  * @returns The permanent public Blob URL.
  * @throws If the fetch fails, the image is empty/oversized, or the Blob upload fails.
  */
-export async function storeGeneratedImage(url: string, keyHint: string): Promise<string> {
-  let response: Response;
-  try {
-    response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  } catch (error) {
-    log.error({ err: error, url, keyHint }, 'Failed to fetch generated image');
-    throw new Error(`Failed to fetch generated image from ${url}`, { cause: error });
-  }
-
+export async function storeGeneratedImage(url: string, keyHint: string, deadline?: number): Promise<string> {
+  const timeout = deadline ? Math.min(FETCH_TIMEOUT_MS, remainingMs(deadline, 8_000)) : FETCH_TIMEOUT_MS;
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeout) });
   if (!response.ok) {
     throw new Error(`Failed to fetch generated image: HTTP ${response.status}`);
   }
 
-  const arrayBuffer = await response.arrayBuffer();
-  const buffer = Buffer.from(arrayBuffer);
-
-  if (buffer.length === 0) {
-    throw new Error('Generated image is empty');
+  // Check the actual bytes as well as Content-Length. A chunked response
+  // can omit the header and a compressed response may decompress above it.
+  if (!response.body) throw new Error('Generated image is empty');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    if (Number(response.headers.get('content-length')) > MAX_IMAGE_BYTES) {
+      throw new Error('Generated image exceeds the size limit');
+    }
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_IMAGE_BYTES) throw new Error('Generated image exceeds the size limit');
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
-  if (buffer.length > MAX_IMAGE_BYTES) {
-    throw new Error(`Generated image exceeds the ${MAX_IMAGE_BYTES}-byte limit (${buffer.length} bytes)`);
-  }
+  return storeGeneratedBytes(Buffer.concat(chunks, size), keyHint, deadline);
+}
 
-  const blob = await put(`recipes/${keyHint}.jpg`, buffer, {
+// Both providers can return PNG bytes. A .jpg suffix and image/jpeg header
+// break consumers that rely on content type rather than sniffing the data.
+function generatedExtension(bytes: Buffer): 'jpg' | 'png' | 'webp' {
+  if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png';
+  if (bytes.subarray(0, 3).toString('hex') === 'ffd8ff') return 'jpg';
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+  throw new Error('Unsupported generated image format');
+}
+
+export async function storeGeneratedBytes(buffer: Buffer, keyHint: string, deadline?: number): Promise<string> {
+  if (!buffer.length) throw new Error('Generated image is empty');
+  if (buffer.length > MAX_IMAGE_BYTES) throw new Error('Generated image exceeds the size limit');
+  const extension = generatedExtension(buffer);
+  const blob = await put(`recipes/${keyHint}.${extension}`, buffer, {
     access: 'public',
+    abortSignal: AbortSignal.timeout(deadline ? remainingMs(deadline) : FETCH_TIMEOUT_MS),
     addRandomSuffix: true,
-    contentType: 'image/jpeg'
+    contentType: extension === 'jpg' ? 'image/jpeg' : `image/${extension}`
   });
 
-  log.info({ keyHint, url: blob.url, bytes: buffer.length }, 'Generated image stored in Blob');
+  log.info({ keyHint, bytes: buffer.length }, 'Generated image stored in Blob');
   return blob.url;
 }

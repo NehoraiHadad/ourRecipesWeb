@@ -1,5 +1,6 @@
 'use client';
 
+import { NotebookSketch } from '@/components/ui/NotebookSketch';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Container } from '@/components/ui/Container';
@@ -36,6 +37,7 @@ const INITIAL_FORM_DATA: PlaceFormData = {
 };
 
 export default function PlacesPage() {
+  const [failed, setFailed] = useState(false);
   const [places, setPlaces] = useState<Place[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingPlace, setEditingPlace] = useState<Place | null>(null);
@@ -83,10 +85,11 @@ export default function PlacesPage() {
   const fetchPlaces = async () => {
     try {
       setIsLoading(true);
+      setFailed(false);
       const response = await PlaceService.getPlaces();
       setPlaces(response);
     } catch (error) {
-      console.error('Failed to load places:', error);
+      setFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -162,23 +165,23 @@ export default function PlacesPage() {
   };
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div className="h-full flex flex-col overflow-hidden bg-[#fcfbf8]">
       <Container className="flex-1 flex flex-col overflow-hidden">
         <div className="flex flex-col h-full overflow-hidden">
           {/* Fixed Header */}
           <div className="flex-none">
-            <div className="flex justify-between items-center p-4">
-              <Typography variant="h1" className="text-2xl">מקומות מומלצים לביקור</Typography>
-              <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
+              <Typography variant="h1" className="recipe-heading">מקומות מומלצים לביקור</Typography>
+              <div className="flex gap-2 justify-between items-center">
                 <ViewToggle view={viewMode} onChange={setViewMode} />
-                <Button onClick={() => setIsModalOpen(true)} size="sm" className="md:!py-2 md:!px-4">
+                <Button onClick={() => setIsModalOpen(true)} size="sm" className="min-h-11 px-4">
                   הוסף המלצה
                 </Button>
               </div>
             </div>
 
             {/* Filters */}
-            <div className="px-4 pb-4">
+            <div className="pb-4">
               <PlaceFilters
                 searchQuery={searchQuery}
                 selectedType={selectedType}
@@ -196,8 +199,10 @@ export default function PlacesPage() {
 
           {/* Scrollable Content */}
           <div className="flex-1 overflow-y-auto">
-            <div className="px-4">
-              {isLoading ? (
+            <div className="pb-6">
+              {failed ? <div className="text-center p-6" role="alert">
+                <p>לא הצלחנו לטעון את המקומות.</p><Button onClick={fetchPlaces}>ניסיון חוזר</Button>
+              </div> : isLoading ? (
                 <div className="flex justify-center items-center py-12">
                   <Spinner size="lg" message="טוען המלצות..." />
                 </div>
@@ -219,12 +224,15 @@ export default function PlacesPage() {
                   )}
 
                   {filteredAndSortedPlaces.length === 0 && (
-                    <div className="text-center py-12">
-                      <Typography variant="h3" className="text-secondary-600">
-                        לא נמצאו תוצאות
+                    <div className="surface-enter text-center py-10 px-4">
+                      {!places.length && <NotebookSketch kind="place" />}
+                      <Typography variant="h2" className="text-lg font-medium text-secondary-800">
+                        {places.length ? 'לא נמצאו תוצאות' : 'היו הראשונים להמליץ על מקום'}
                       </Typography>
-                      <Typography variant="body" className="text-secondary-500 mt-2">
-                        נסה לשנות את הסינון או לחפש משהו אחר
+                      <Typography variant="body" className="text-secondary-700 mt-2">
+                        {places.length ? <button className="underline text-primary-800" onClick={() => {
+                          setSearchQuery(''); setSelectedArea(''); setSelectedType('');
+                        }}>ניקוי כל המסננים</button> : 'הוסיפו מסעדה או יעד אהוב לטיול המשפחתי'}
                       </Typography>
                     </div>
                   )}

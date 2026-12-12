@@ -146,3 +146,28 @@ describe('POST /api/recipes/optimize-steps', () => {
     expect(response.status).toBe(500);
   });
 });
+
+it.each([null, { recipeText: '   ' }, { recipeText: [] }, { recipeText: 'a'.repeat(32001) }])(
+  'rejects unusable input before running inference (case %#)', async body => {
+    expect((await POST(postRequest(body))).status).toBe(400);
+    expect(optimizeRecipeStepsMock).not.toHaveBeenCalled();
+  }
+);
+
+it.each([
+  { total_optimized_time: '2 דקות' }, { total_optimized_time: -1 }, { total_optimized_time: 50 },
+  { total_optimized_time: 4 }, { time_saved: -1 },
+  { optimized_steps: [{ step_group: 'פעולות', parallel_steps: [] }] },
+  { optimized_steps: [{ step_group: 'פעולות', parallel_steps: [
+    { description: 'חיתוך', estimated_time: '4', dependencies: ['שלב שאינו קיים'] }
+  ] }] }
+])('rejects impossible plans (case %#)', async fields => {
+  optimizeRecipeStepsMock.mockResolvedValue({ ...PLAN, ...fields });
+  expect((await POST(postRequest({ recipeText: 'עוגה' }))).status).toBe(502);
+});
+
+it('derives savings from the two validated durations', async () => {
+  optimizeRecipeStepsMock.mockResolvedValue({ ...PLAN, time_saved: '90' });
+  const response = await POST(postRequest({ recipeText: 'עוגה' }));
+  expect((await response.json()).data.time_saved).toBe('15');
+});

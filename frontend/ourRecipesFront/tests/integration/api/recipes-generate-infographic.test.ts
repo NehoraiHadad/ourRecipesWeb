@@ -53,6 +53,14 @@ describe('POST /api/recipes/generate-infographic', () => {
     expect(response.status).toBe(400);
   });
 
+  it.each([null, 5, {}, [], '   ', 'https://example.org', 'א'.repeat(12001)])(
+    'rejects unusable content before requesting a paid image (case %#)', async recipeContent => {
+      const response = await POST(postRequest({ recipeContent }));
+      expect(response.status).toBe(400);
+      expect(generateRecipeInfographicMock).not.toHaveBeenCalled();
+    }
+  );
+
   it('returns the Blob URL from the AI service as image_url', async () => {
     generateRecipeInfographicMock.mockResolvedValue('https://blob.vercel-storage.com/recipes/infographic-abc.jpg');
 

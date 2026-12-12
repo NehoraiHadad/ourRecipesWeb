@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/utils/cn'
 
 interface ToastProps {
@@ -14,10 +14,15 @@ export function Toast({
   duration = 3000, 
   onClose 
 }: ToastProps) {
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const dismiss = useRef(onClose)
+  useEffect(() => { dismiss.current = onClose }, [onClose])
   useEffect(() => {
-    const timer = setTimeout(onClose, duration)
+    if (hovered || focused || duration <= 0) return
+    const timer = setTimeout(() => dismiss.current(), duration)
     return () => clearTimeout(timer)
-  }, [duration, onClose])
+  }, [duration, hovered, focused])
 
   const variantClasses = {
     success: 'bg-green-50/90 text-green-800 border-green-300 shadow-green-100/50',
@@ -36,13 +41,17 @@ export function Toast({
   return (
     <div 
       className={cn(
-        'fixed bottom-4 right-4 max-w-sm rounded-xl border p-4',
-        'animate-slide-up backdrop-blur-sm',
+        'relative max-w-sm rounded-xl border p-4',
+        'surface-enter backdrop-blur-sm',
         'shadow-lg transition-all duration-300 ease-in-out',
         'hover:translate-y-[-2px] hover:shadow-xl',
         variantClasses[variant]
       )}
-      role="alert"
+      role={variant === 'error' ? 'alert' : 'status'}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
     >
       <div className="flex items-center gap-3">
         <div className={cn("flex-shrink-0", variantIconClasses[variant])}>
@@ -71,7 +80,7 @@ export function Toast({
         <button
           onClick={onClose}
           className={cn(
-            "flex-shrink-0 rounded-lg p-1.5 inline-flex transition-colors duration-200",
+            "flex-shrink-0 rounded-lg p-2.5 inline-flex transition-colors duration-200",
             "hover:bg-black/5 focus:outline-none focus:ring-2 focus:ring-offset-2",
             {
               'focus:ring-green-500': variant === 'success',

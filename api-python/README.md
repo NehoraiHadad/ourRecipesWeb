@@ -128,3 +128,11 @@ duration limits, and Vercel bills per invocation minute. Re-running is safe —
 `/reconcile` only acts on messages the DB doesn't have yet — but a message
 that failed mid-run (logged under `failed`, not `deferred`) needs the run
 repeated to pick it up.
+
+### Reviewing edits
+
+The reconcile response includes `possible_edit_ids` for messages whose Telegram
+edit time is newer than the stored sync time. Compare these messages with the
+recipe history before accepting an edit. The scan reports candidates only.
+Telegram may also change the timestamp for edits unrelated to recipe text.
+Messages outside the scan window and rows without a sync timestamp are excluded.

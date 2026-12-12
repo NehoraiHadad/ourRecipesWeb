@@ -72,6 +72,8 @@ function textMatch(term: string): Prisma.RecipeWhereInput {
   };
 }
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(request: NextRequest) {
   try {
     const url = new URL(request.url);
@@ -156,9 +158,7 @@ export async function GET(request: NextRequest) {
     const recipes = await prisma.recipe.findMany({
       where,
       select: recipeSelect,
-      orderBy: {
-        created_at: 'desc'
-      },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       skip,
       take
     });

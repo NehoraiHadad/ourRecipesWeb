@@ -1,5 +1,5 @@
-import useEscapeKey from "../hooks/useEscapeKey";
-import { useRef, useState, useEffect } from "react";
+
+import { useId, useRef, useState, useEffect } from "react";
 import { useFont } from '@/context/FontContext';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/utils/cn';
@@ -18,7 +18,7 @@ interface ModalProps {
   closeOnOutsideClick?: boolean;
 }
 
-const ANIMATION_DURATION = 10;
+const ANIMATION_DURATION = 180;
 
 const Modal: React.FC<ModalProps> = ({ 
   isOpen, 
@@ -33,38 +33,60 @@ const Modal: React.FC<ModalProps> = ({
   footer,
   closeOnOutsideClick = true,
 }) => {
+  const titleId = useId();
   const modalRef = useRef<HTMLDivElement>(null);
   const { currentFont } = useFont();
   const [isClosing, setIsClosing] = useState(true);
   const [isMounted, setIsMounted] = useState(false);
 
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>();
   const handleClose = () => {
-    if (!isClosing && closeOnOutsideClick) {
-      setIsClosing(true);
-      setTimeout(() => {
-        onClose();
-        setIsClosing(false);
-      }, ANIMATION_DURATION);
-    }
+    if (isClosing || !isOpen) return;
+    setIsClosing(true);
+    const delay = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : ANIMATION_DURATION;
+    closeTimer.current = setTimeout(() => {
+      onClose();
+      setIsClosing(false);
+    }, delay);
   };
 
   useEffect(() => {
-    if (isOpen) {
-      setIsMounted(true);
-      // Give the browser time to paint the initial state
-      setTimeout(() => {
-        setIsClosing(false);
-      }, 10);
-    } else {
-      setIsClosing(true);
-      const timer = setTimeout(() => {
-        setIsMounted(false);
-      }, ANIMATION_DURATION);
-      return () => clearTimeout(timer);
-    }
+    setIsMounted(isOpen);
+    setIsClosing(!isOpen);
+    return () => clearTimeout(closeTimer.current);
   }, [isOpen]);
 
-  useEscapeKey(handleClose, isOpen && !isClosing);
+  useEffect(() => {
+    const panel = modalRef.current;
+    if (!panel || !isMounted || !isOpen) return;
+    const previous = document.activeElement;
+    panel.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [isMounted, isOpen]);
+
+  const handleKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      handleClose();
+    }
+    if (event.key !== 'Tab') return;
+    const panel = modalRef.current;
+    if (!panel) return;
+    const targets = Array.from(panel.querySelectorAll<HTMLElement>(
+      'a[href],button,input,select,textarea,[tabindex]'
+    )).filter(node => node.tabIndex >= 0 && !node.matches(':disabled') && node.getClientRects().length);
+    const first = targets[0] ?? panel;
+    const last = targets.at(-1) ?? panel;
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   const sizeClasses = {
     sm: 'max-w-md',
@@ -82,22 +104,24 @@ const Modal: React.FC<ModalProps> = ({
     <div 
       className={cn(
         "fixed inset-0 z-50",
-        "transition-all duration-300 ease-in-out",
+        "transition-opacity duration-[180ms] ease-out",
         isVisible
           ? "opacity-100 visible pointer-events-auto" 
-          : "opacity-0 invisible pointer-events-none"
+          : "opacity-0 pointer-events-none"
       )}
-      aria-labelledby="modal-title"
+      aria-labelledby={typeof title === 'string' && title ? titleId : undefined}
+      aria-label={typeof title === 'string' && title ? undefined : 'חלון פרטים'}
       role="dialog"
+      onKeyDown={handleKeys}
       aria-modal="true"
       style={{ perspective: '1000px' }}
-      onClick={handleClose}
+      onClick={closeOnOutsideClick ? handleClose : undefined}
     >
       {/* Overlay */}
       <div 
         className={cn(
-          "fixed inset-0 bg-secondary-900/60 backdrop-blur-[4px]",
-          "transition-all duration-300 ease-in-out min-h-screen",
+          "fixed inset-0 bg-secondary-900/40 backdrop-blur-[3px]",
+          "transition-opacity duration-[180ms] ease-out min-h-screen",
           isVisible ? "opacity-100" : "opacity-0"
         )} 
         style={{ minHeight: '100vh' }}
@@ -105,16 +129,18 @@ const Modal: React.FC<ModalProps> = ({
 
       {/* Modal Container */}
       <div className="fixed inset-0">
-        <div className="flex min-h-screen items-center justify-center p-4 text-center">
+        <div className="flex h-full items-center justify-center p-4 text-center">
           <div
+            tabIndex={-1}
             ref={modalRef}
             onClick={(e) => e.stopPropagation()}
             className={cn(
-              'relative w-full transform overflow-y-auto rounded-2xl bg-white text-right',
-              'shadow-warm-lg transition-all duration-300',
+              'relative w-full transform overflow-y-auto rounded-2xl bg-white text-right focus:outline-none',
+              'shadow-warm-lg transition-[opacity,transform] duration-[180ms]',
               isVisible
-                ? 'opacity-100 translate-y-0 scale-100 rotate-0' 
-                : 'opacity-0 -translate-y-4 scale-95 rotate-1',
+                ? 'surface-enter opacity-100'
+                : 'opacity-0 translate-y-2 scale-[.99]',
+              (title || showCloseButton) && 'scroll-pt-20',
               sizeClasses[size],
               className
             )}
@@ -122,13 +148,13 @@ const Modal: React.FC<ModalProps> = ({
               transformOrigin: 'center 100px',
               willChange: 'transform, opacity',
               transitionTimingFunction: 'cubic-bezier(0.4, 0, 0.4, 1)',
-              maxHeight: 'calc(100vh - 2rem)'
+              maxHeight: 'calc(100dvh - 2rem)'
             }}
           >
             {/* Header */}
             {(title || showCloseButton) && (
               <div className="sticky top-0 z-10 bg-white/80 backdrop-blur-sm border-b border-secondary-100">
-                <div className="px-6 py-4">
+                <div className="px-4 py-2">
                   <div className="flex items-center justify-between gap-4">
                     {/* Empty div for spacing when no close button */}
                     {!showCloseButton && <div className="w-8" />}
@@ -139,9 +165,9 @@ const Modal: React.FC<ModalProps> = ({
                         <h2 
                           className={cn(
                             `font-handwriting-${currentFont}`,
-                            'text-xl text-secondary-800 text-center'
+                            'text-lg font-medium text-secondary-700 text-center'
                           )}
-                          id="modal-title"
+                          id={titleId}
                         >
                           {title}
                         </h2>
@@ -161,7 +187,7 @@ const Modal: React.FC<ModalProps> = ({
                         variant="ghost"
                         size="sm"
                         onClick={handleClose}
-                        className="w-8 h-8 !p-0 rounded-full transition-all duration-200 hover:scale-125 hover:rotate-90 active:scale-95"
+                        className="w-11 h-11 !p-0 rounded-full"
                         aria-label="סגור"
                       >
                         ✖

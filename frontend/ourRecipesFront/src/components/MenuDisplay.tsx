@@ -1,17 +1,20 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import styles from './menu/Menu.module.css';
+import CookingTimeline from './menu/CookingTimeline';
+import RecipePicker from './menu/RecipePicker';
+import React, { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { menuService } from '@/services/menuService';
+import { useAuthContext } from '@/context/AuthContext';
 import { useNotification } from '@/context/NotificationContext';
 import { Button } from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import Modal from '@/components/Modal';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import RecipeDetails from '@/components/recipe/RecipeDetails';
+import DuplicateMenu from '@/components/menu/DuplicateMenu';
 import MealCourseCard from '@/components/menu/MealCourseCard';
 import { RecipeService } from '@/services/recipeService';
-import { SearchService } from '@/services/searchService';
-import { useDebounce } from '@/hooks/useDebounce';
-import type { Menu, RecipeSummary } from '@/types';
+import type { Menu } from '@/types';
 import type { SerializedRecipe } from '@/lib/serializers/recipeTypes';
 import {
   ShoppingListIcon,
@@ -23,10 +26,7 @@ import {
   LightbulbIcon,
   RefreshIcon,
   XIcon,
-  SearchIcon,
-  ChartBarIcon,
 } from '@/components/ui/icons';
-import { ClockIcon } from '@/components/ui/ClockIcon';
 
 interface MenuDisplayProps {
   menu: Menu;
@@ -54,24 +54,13 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
     mealId: number;
     recipeId: number;
   } | null>(null);
-  const [suggestions, setSuggestions] = useState<RecipeSummary[]>([]);
-  const [loadingSuggestions, setLoadingSuggestions] = useState<boolean>(false);
-
-  // For search in replacement modal
-  const [searchQuery, setSearchQuery] = useState<string>('');
-  const [searchSuggestions, setSearchSuggestions] = useState<string[]>([]);
-  const [searchResults, setSearchResults] = useState<SerializedRecipe[]>([]);
-  const [showSearchSuggestions, setShowSearchSuggestions] = useState<boolean>(false);
-  const [isSearching, setIsSearching] = useState<boolean>(false);
-
-  const [showShareModal, setShowShareModal] = useState<boolean>(false);
-  const [isPublic, setIsPublic] = useState<boolean>(menu.is_public);
+  const isPublic = menu.is_public;
+  const { authState } = useAuthContext();
+  const [stale, setStale] = useState(false);
+  const canManage = !!authState.user && String(authState.user.id) === String(menu.user_id) && !stale;
 
   // For adding recipe to meal
   const [addingToMeal, setAddingToMeal] = useState<number | null>(null);
-  const [addRecipeSearchQuery, setAddRecipeSearchQuery] = useState<string>('');
-  const [addRecipeSearchResults, setAddRecipeSearchResults] = useState<SerializedRecipe[]>([]);
-  const [isAddRecipeSearching, setIsAddRecipeSearching] = useState<boolean>(false);
 
   // For adding new meal
   const [showAddMealModal, setShowAddMealModal] = useState<boolean>(false);
@@ -87,8 +76,6 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
     | null
   >(null);
   const [isConfirming, setIsConfirming] = useState<boolean>(false);
-
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
   // Format date
   const formatDate = (dateString: string) => {
@@ -112,48 +99,30 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
   // Handle recipe click to VIEW the recipe.
   // Menu rows carry the DB primary key (`recipe_id`), but every recipe endpoint
   // is keyed by `telegram_id` — so the lookup uses the embedded summary's id.
+  const recipeRequest = useRef(0);
   const handleRecipeClick = async (telegramId?: number) => {
     if (!telegramId) {
       addNotification({ message: 'המתכון אינו זמין', type: 'error' });
       return;
     }
 
+    const request = ++recipeRequest.current;
     setLoadingRecipe(true);
 
     try {
-      setViewingRecipe(await RecipeService.fetchRecipe(telegramId));
+      const recipe = await RecipeService.fetchRecipe(telegramId);
+      if (request === recipeRequest.current) setViewingRecipe(recipe);
     } catch (error) {
+      if (request !== recipeRequest.current) return;
       console.error('Error loading recipe:', error);
       addNotification({ message: 'שגיאה בטעינת המתכון', type: 'error' });
     } finally {
-      setLoadingRecipe(false);
+      if (request === recipeRequest.current) setLoadingRecipe(false);
     }
   };
 
-  // Handle replace button click to get suggestions
-  const handleReplaceClick = async (mealId: number, recipeId: number) => {
+  const handleReplaceClick = (mealId: number, recipeId: number) => {
     setSelectedRecipe({ mealId, recipeId });
-    setLoadingSuggestions(true);
-
-    try {
-      const response = await menuService.getRecipeSuggestions(
-        menu.id,
-        mealId,
-        recipeId
-      );
-
-      if (response.suggestions) {
-        setSuggestions(response.suggestions);
-      } else {
-        setSuggestions([]);
-      }
-    } catch (error) {
-      console.error('Error loading suggestions:', error);
-      addNotification({ message: 'שגיאה בטעינת הצעות', type: 'error' });
-      setSuggestions([]);
-    } finally {
-      setLoadingSuggestions(false);
-    }
   };
 
   // Handle recipe replacement
@@ -163,25 +132,17 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
     setLoading(true);
 
     try {
-      const response = await menuService.replaceRecipe(
+      await menuService.replaceRecipe(
         menu.id,
         selectedRecipe.mealId,
         selectedRecipe.recipeId,
         newRecipeId
       );
 
-      // Refresh menu
-      const menuResponse = await menuService.getMenu(menu.id);
-      if (menuResponse.menu) {
-        setMenu(menuResponse.menu);
-        if (onMenuUpdated) {
-          onMenuUpdated(menuResponse.menu);
-        }
-      }
+      await refreshMenu();
 
       addNotification({ message: 'המתכון הוחלף בהצלחה!', type: 'success' });
       setSelectedRecipe(null);
-      setSuggestions([]);
     } catch (error) {
       console.error('Error replacing recipe:', error);
       addNotification({ message: 'שגיאה בהחלפת המתכון', type: 'error' });
@@ -200,7 +161,7 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
       });
 
       if (response.menu) {
-        setIsPublic(response.menu.is_public);
+        onMenuUpdated?.(response.menu);
         setMenu(response.menu);
         addNotification({
           message: response.menu.is_public ? 'התפריט שותף בהצלחה!' : 'השיתוף בוטל',
@@ -226,60 +187,6 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
     }
   };
 
-  // Handle search suggestions
-  const handleSearchSuggestions = useCallback(async (query: string) => {
-    if (!query.trim()) {
-      setSearchSuggestions([]);
-      return;
-    }
-
-    try {
-      const suggestionsResponse = await SearchService.getSearchSuggestions(query);
-      const suggestionsData = Array.isArray(suggestionsResponse)
-        ? suggestionsResponse
-        : (suggestionsResponse?.data || []);
-
-      setSearchSuggestions(Array.isArray(suggestionsData) ? suggestionsData : []);
-    } catch (error) {
-      console.error('Search suggestions failed:', error);
-      setSearchSuggestions([]);
-    }
-  }, []);
-
-  // Perform recipe search
-  const performRecipeSearch = async (query: string) => {
-    if (!query.trim()) {
-      setSearchResults([]);
-      return;
-    }
-
-    setIsSearching(true);
-    setShowSearchSuggestions(false);
-
-    try {
-      const response = await SearchService.search({ query });
-
-      if (response?.results) {
-        // Convert search results to recipe array
-        const recipes = Object.values(response.results);
-        setSearchResults(recipes);
-      } else {
-        setSearchResults([]);
-      }
-    } catch (error) {
-      console.error('Recipe search failed:', error);
-      setSearchResults([]);
-      addNotification({ message: 'שגיאה בחיפוש מתכונים', type: 'error' });
-    } finally {
-      setIsSearching(false);
-    }
-  };
-
-  // Effect for debounced search suggestions
-  useEffect(() => {
-    handleSearchSuggestions(debouncedSearchQuery);
-  }, [debouncedSearchQuery, handleSearchSuggestions]);
-
   // Delete triggers — open the shared confirmation dialog instead of
   // `window.confirm`. The actual work happens in `executeConfirmedAction`.
   const handleDelete = () => setPendingConfirm({ kind: 'deleteMenu' });
@@ -289,13 +196,17 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
 
   const handleDeleteMeal = (mealId: number) => setPendingConfirm({ kind: 'deleteMeal', mealId });
 
+  // The write has already committed. If the follow-up GET fails, retry the
+  // read alone so a user cannot accidentally add the same meal twice.
   const refreshMenu = async () => {
-    const menuResponse = await menuService.getMenu(menu.id);
-    if (menuResponse.menu) {
-      setMenu(menuResponse.menu);
-      if (onMenuUpdated) {
-        onMenuUpdated(menuResponse.menu);
-      }
+    try {
+      const response = await menuService.getMenu(menu.id);
+      if (!response.menu) throw new Error('Missing menu after update');
+      setMenu(response.menu);
+      onMenuUpdated?.(response.menu);
+      setStale(false);
+    } catch {
+      setStale(true);
     }
   };
 
@@ -341,36 +252,9 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
     'deleteMenu' | 'deleteRecipe' | 'deleteMeal',
     { title: string; message: string }
   > = {
-    deleteMenu: { title: 'מחיקת תפריט', message: 'האם אתה בטוח שברצונך למחוק את התפריט?' },
-    deleteRecipe: { title: 'הסרת מתכון', message: 'האם אתה בטוח שברצונך להסיר מתכון זה מהארוחה?' },
-    deleteMeal: { title: 'מחיקת ארוחה', message: 'האם אתה בטוח שברצונך למחוק ארוחה זו?' }
-  };
-
-  // Handle add recipe to meal - search
-  const performAddRecipeSearch = async (query: string) => {
-    if (!query.trim()) {
-      setAddRecipeSearchResults([]);
-      return;
-    }
-
-    setIsAddRecipeSearching(true);
-
-    try {
-      const response = await SearchService.search({ query });
-
-      if (response?.results) {
-        const recipes = Object.values(response.results);
-        setAddRecipeSearchResults(recipes);
-      } else {
-        setAddRecipeSearchResults([]);
-      }
-    } catch (error) {
-      console.error('Recipe search failed:', error);
-      setAddRecipeSearchResults([]);
-      addNotification({ message: 'שגיאה בחיפוש מתכונים', type: 'error' });
-    } finally {
-      setIsAddRecipeSearching(false);
-    }
+    deleteMenu: { title: 'מחיקת תפריט', message: 'מחיקת התפריט תמחק גם את רשימת הקניות שלו ותבטל את הקישור המשותף. להמשיך?' },
+    deleteRecipe: { title: 'הסרת מתכון', message: 'להסיר את המתכון מהארוחה ולעדכן את רשימת הקניות? המתכון יישאר בספר המתכונים.' },
+    deleteMeal: { title: 'מחיקת ארוחה', message: 'למחוק את הארוחה ולעדכן את רשימת הקניות?' }
   };
 
   // Handle add recipe to meal
@@ -380,19 +264,10 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
     try {
       await menuService.addRecipeToMeal(menu.id, mealId, recipeId);
 
-      // Refresh menu
-      const menuResponse = await menuService.getMenu(menu.id);
-      if (menuResponse.menu) {
-        setMenu(menuResponse.menu);
-        if (onMenuUpdated) {
-          onMenuUpdated(menuResponse.menu);
-        }
-      }
+      await refreshMenu();
 
       addNotification({ message: 'המתכון נוסף בהצלחה!', type: 'success' });
       setAddingToMeal(null);
-      setAddRecipeSearchQuery('');
-      setAddRecipeSearchResults([]);
     } catch (error) {
       console.error('Error adding recipe:', error);
       addNotification({ message: 'שגיאה בהוספת המתכון', type: 'error' });
@@ -413,14 +288,7 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
     try {
       await menuService.addMealToMenu(menu.id, newMealType, newMealTime || undefined);
 
-      // Refresh menu
-      const menuResponse = await menuService.getMenu(menu.id);
-      if (menuResponse.menu) {
-        setMenu(menuResponse.menu);
-        if (onMenuUpdated) {
-          onMenuUpdated(menuResponse.menu);
-        }
-      }
+      await refreshMenu();
 
       addNotification({ message: 'הארוחה נוספה בהצלחה!', type: 'success' });
       setShowAddMealModal(false);
@@ -435,22 +303,22 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
   };
 
   return (
-    <div className="h-[calc(100dvh-52px)] overflow-y-auto bg-secondary-50">
-      <div className="max-w-4xl mx-auto p-6">
+    <div className="h-full overflow-y-auto bg-[#fcfbf8]">
+      <div className={`${styles.surface} ${styles.arrive} max-w-4xl mx-auto p-3 sm:p-6`}>
         {/* Header */}
-        <div className="bg-white rounded-lg shadow-warm p-6 mb-6">
-        <div className="flex justify-between items-start mb-4">
+        <div className="bg-white rounded-2xl shadow-warm p-4 sm:p-6 mb-6">
+        <div className="flex flex-wrap gap-3 justify-between items-center mb-4">
           <div>
-            <h1 className="text-3xl font-bold text-secondary-800 mb-2">
+            <h1 className="recipe-heading mb-2">
               {menu.name}
             </h1>
             {menu.description && (
-              <p className="text-secondary-600">
+              <p className="text-secondary-700">
                 {menu.description}
               </p>
             )}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               variant="secondary"
               size="sm"
@@ -461,7 +329,7 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-4 text-sm text-secondary-600">
+        <div className="flex flex-wrap gap-4 text-sm text-secondary-700">
           {menu.event_type && (
             <div className="flex items-center gap-1">
               <span className="font-semibold">סוג אירוע:</span>
@@ -484,69 +352,79 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
           </div>
         </div>
 
+        <p className="mt-2 text-sm text-secondary-700">
+          {!canManage ? 'תפריט לצפייה בלבד' : isPublic ? 'כל מי שברשותו הקישור יכול לצפות בתפריט ובמתכונים. ביטול השיתוף יבטל את הקישור.' : 'תפריט פרטי. יצירת קישור תאפשר לכל מי שיקבל אותו לצפות בתפריט ובמתכונים.'}
+        </p>
+        {stale && <div role="alert" className="mt-3 bg-amber-50 text-amber-950 p-3 rounded-xl">
+          השינוי נשמר, אבל התצוגה לא התעדכנה.
+          <button className="underline mx-1 py-2" onClick={refreshMenu}>טעינה חוזרת של התפריט</button>
+        </div>}
         {/* Actions */}
-        <div className="flex gap-2 mt-4 pt-4 border-t border-gray-200 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex gap-2 mt-4 pt-4 border-t border-gray-200 flex-wrap">
           <Button
-            variant="secondary"
+            variant={menu.meals?.length ? 'primary' : 'secondary'}
             size="sm"
             onClick={() => router.push(`/menus/${menu.id}/shopping-list`)}
           >
             <ShoppingListIcon size="sm" className="ml-1" />
             רשימת קניות
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowAddMealModal(true)}
-            disabled={loading}
-          >
-            <PlusIcon size="sm" className="ml-1" />
-            הוסף ארוחה
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleShareToggle}
-            disabled={loading}
-          >
-            {isPublic ? (
-              <>
-                <UnlockIcon size="sm" className="ml-1" />
-                שותף
-              </>
-            ) : (
-              <>
-                <LockIcon size="sm" className="ml-1" />
-                פרטי
-              </>
-            )}
-          </Button>
-          {isPublic && (
+          {canManage && <>
+            <Button
+              variant={menu.meals?.length ? 'secondary' : 'primary'}
+              size="sm"
+              onClick={() => setShowAddMealModal(true)}
+              disabled={loading}
+            >
+              <PlusIcon size="sm" className="ml-1" />
+              הוסף ארוחה
+            </Button>
             <Button
               variant="secondary"
               size="sm"
-              onClick={handleCopyShareLink}
+              onClick={handleShareToggle}
+              disabled={loading}
             >
-              <ClipboardIcon size="sm" className="ml-1" />
-              העתק קישור
+              {isPublic ? (
+                <>
+                  <UnlockIcon size="sm" className="ml-1" />
+                  ביטול שיתוף
+                </>
+              ) : (
+                <>
+                  <LockIcon size="sm" className="ml-1" />
+                  יצירת קישור שיתוף
+                </>
+              )}
             </Button>
-          )}
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleDelete}
-            disabled={loading}
-            className="text-red-600 hover:bg-red-50"
-          >
-            <TrashIcon size="sm" className="ml-1" />
-            מחק
-          </Button>
+            <DuplicateMenu menu={menu} disabled={loading} />
+            {isPublic && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleCopyShareLink}
+              >
+                <ClipboardIcon size="sm" className="ml-1" />
+                העתק קישור
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleDelete}
+              disabled={loading}
+              className="text-red-700 hover:bg-red-50"
+            >
+              <TrashIcon size="sm" className="ml-1" />
+              מחק
+            </Button>
+          </>}
         </div>
 
         {/* AI Reasoning */}
         {menu.ai_reasoning && (
           <div className="mt-4 p-3 bg-primary-50 rounded-md">
-            <p className="text-sm text-primary-700 flex items-start gap-2">
+            <p className="text-sm text-primary-900 flex items-start gap-2">
               <LightbulbIcon size="sm" className="flex-shrink-0 mt-0.5" />
               <span>
                 <span className="font-semibold">למה בחרנו ככה?</span> {menu.ai_reasoning}
@@ -562,18 +440,18 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
           {menu.meals.map((meal) => (
             <div
               key={meal.id}
-              className="bg-white rounded-lg shadow-warm p-6"
+              className="bg-white rounded-2xl shadow-warm p-4 sm:p-6"
             >
-              <div className="flex justify-between items-start mb-4">
-                <h2 className="text-2xl font-bold text-secondary-800">
+              <div className="flex flex-wrap gap-3 justify-between items-center mb-4">
+                <h2 className="text-xl font-medium text-secondary-800">
                   {meal.meal_type}
                   {meal.meal_time && (
-                    <span className="text-sm text-secondary-500 mr-2">
+                    <span className="text-sm text-secondary-700 mr-2">
                       ({meal.meal_time})
                     </span>
                   )}
                 </h2>
-                <div className="flex gap-2">
+                {canManage && <div className="flex flex-wrap gap-2">
                   <Button
                     variant="secondary"
                     size="sm"
@@ -588,20 +466,23 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
                     size="sm"
                     onClick={() => handleDeleteMeal(meal.id)}
                     disabled={loading}
-                    className="text-red-600 hover:bg-red-50"
+                    className="text-red-700 hover:bg-red-50"
                   >
                     <TrashIcon size="sm" className="ml-1" />
                     מחק ארוחה
                   </Button>
-                </div>
+                </div>}
               </div>
 
               {meal.notes && (
-                <p className="text-secondary-600 mb-4">
+                <p className="text-secondary-700 mb-4">
                   {meal.notes}
                 </p>
               )}
 
+              {!!meal.recipes?.length && !stale && (
+                <CookingTimeline meal={meal} onOpenRecipe={handleRecipeClick} />
+              )}
               <div className="space-y-4">
                 {meal.recipes && meal.recipes.length > 0 ? (
                   meal.recipes.map((mealRecipe) => (
@@ -609,11 +490,12 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
                       key={mealRecipe.id}
                       course={mealRecipe}
                       onOpenRecipe={handleRecipeClick}
-                      actions={
+                      actions={canManage &&
                         <>
                           <Button
                             variant="secondary"
                             size="sm"
+                            disabled={loading}
                             onClick={() => handleReplaceClick(meal.id, mealRecipe.recipe_id)}
                           >
                             <RefreshIcon size="sm" className="ml-1" />
@@ -622,8 +504,9 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
                           <Button
                             variant="secondary"
                             size="sm"
+                            disabled={loading}
                             onClick={() => handleDeleteRecipe(meal.id, mealRecipe.recipe_id)}
-                            className="text-red-600 hover:bg-red-50"
+                            className="text-red-700 hover:bg-red-50"
                           >
                             <XIcon size="sm" className="ml-1" />
                             הסר
@@ -633,7 +516,7 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
                     />
                   ))
                 ) : (
-                  <p className="text-secondary-500">
+                  <p className="text-secondary-700">
                     אין מתכונים בארוחה זו
                   </p>
                 )}
@@ -642,221 +525,24 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
           ))}
         </div>
       ) : (
-        <div className="bg-white rounded-lg shadow-warm p-6">
-          <p className="text-secondary-500 text-center">
+        <div className="bg-white rounded-2xl shadow-warm p-4 sm:p-6">
+          <p className="text-secondary-700 text-center">
             אין ארוחות בתפריט זה
           </p>
         </div>
       )}
 
-      {/* Recipe replacement modal */}
       {selectedRecipe && (
-        <div
-          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
-          onClick={() => {
-            setSelectedRecipe(null);
-            setSuggestions([]);
-            setSearchQuery('');
-            setSearchResults([]);
-            setSearchSuggestions([]);
-          }}
-        >
-          <div
-            className="bg-white rounded-lg p-6 max-w-2xl w-full max-h-[80vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-bold text-secondary-800">
-                בחר מתכון חלופי
-              </h3>
-              <button
-                onClick={() => {
-                  setSelectedRecipe(null);
-                  setSuggestions([]);
-                  setSearchQuery('');
-                  setSearchResults([]);
-                  setSearchSuggestions([]);
-                }}
-                className="text-secondary-500 hover:text-secondary-700"
-              >
-                <XIcon size="md" />
-              </button>
-            </div>
-
-            {/* Search Input */}
-            <div className="mb-4">
-              <div className="relative">
-                <input
-                  type="search"
-                  placeholder="חפש מתכון..."
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setShowSearchSuggestions(true);
-                  }}
-                  onKeyPress={(e) => {
-                    if (e.key === 'Enter') {
-                      performRecipeSearch(searchQuery);
-                    }
-                  }}
-                  className="w-full px-4 py-2 border border-secondary-200 rounded-lg
-                           bg-white focus:border-primary-300 focus:ring-2 focus:ring-primary-100
-                           outline-none transition-all duration-200"
-                />
-
-                {/* Search Button */}
-                <button
-                  type="button"
-                  onClick={() => performRecipeSearch(searchQuery)}
-                  disabled={isSearching || !searchQuery.trim()}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary-500 hover:text-primary-500 transition-colors disabled:opacity-50"
-                >
-                  {isSearching ? (
-                    <Spinner size="sm" />
-                  ) : (
-                    <SearchIcon size="md" />
-                  )}
-                </button>
-
-                {/* Search Suggestions Dropdown */}
-                {showSearchSuggestions && searchSuggestions.length > 0 && searchQuery.trim() && (
-                  <div className="absolute top-full left-0 right-0 mt-1 bg-white rounded-lg shadow-lg border border-secondary-100 max-h-60 overflow-y-auto z-50">
-                    {searchSuggestions.map((suggestion, index) => (
-                      <button
-                        key={index}
-                        type="button"
-                        onClick={() => {
-                          setSearchQuery(suggestion);
-                          performRecipeSearch(suggestion);
-                        }}
-                        className="w-full text-right px-4 py-2 text-sm text-secondary-700 hover:bg-secondary-50 transition-colors"
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Search Results */}
-            {searchResults.length > 0 && (
-              <div className="mb-6">
-                <h4 className="text-sm font-semibold text-secondary-700 mb-2">
-                  תוצאות חיפוש ({searchResults.length}):
-                </h4>
-                <div className="space-y-3 max-h-60 overflow-y-auto">
-                  {searchResults.map((recipe) => (
-                    <div
-                      key={recipe.id}
-                      className="flex items-start gap-4 p-4 bg-secondary-50 rounded-lg
-                               hover:bg-secondary-100 transition-colors cursor-pointer"
-                      onClick={() => handleReplaceRecipe(recipe.id)}
-                    >
-                      {recipe.image_url && (
-                        <img
-                          src={recipe.image_url}
-                          alt={recipe.title ?? ''}
-                          className="w-16 h-16 object-cover rounded-md"
-                        />
-                      )}
-                      <div className="flex-1">
-                        <h4 className="font-semibold text-secondary-800">
-                          {recipe.title}
-                        </h4>
-                        {recipe.categories && recipe.categories.length > 0 && (
-                          <p className="text-sm text-secondary-500">
-                            {recipe.categories.join(', ')}
-                          </p>
-                        )}
-                        <div className="flex gap-3 mt-1 text-xs text-secondary-500">
-                          {recipe.preparation_time && (
-                            <span className="flex items-center gap-1">
-                              <ClockIcon className="w-3 h-3" />
-                              {recipe.preparation_time} דק׳
-                            </span>
-                          )}
-                          {recipe.difficulty && (
-                            <span className="flex items-center gap-1">
-                              <ChartBarIcon size="xs" />
-                              {recipe.difficulty}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* AI Suggestions */}
-            <div>
-              <h4 className="text-sm font-semibold text-secondary-700 mb-2">
-                {searchResults.length > 0 ? 'הצעות נוספות מה-AI:' : 'הצעות מה-AI:'}
-              </h4>
-              {loadingSuggestions ? (
-                <div className="flex justify-center py-8">
-                  <Spinner />
-                </div>
-              ) : suggestions.length > 0 ? (
-                <div className="space-y-3">
-                  {suggestions.map((suggestion) => (
-                    <div
-                      key={suggestion.id}
-                      className="flex items-start gap-4 p-4 bg-secondary-50 rounded-lg
-                               hover:bg-secondary-100 transition-colors
-                               cursor-pointer"
-                      onClick={() => handleReplaceRecipe(suggestion.id)}
-                    >
-                      {suggestion.image_url && (
-                        <img
-                          src={suggestion.image_url}
-                          alt={suggestion.title}
-                          className="w-16 h-16 object-cover rounded-md"
-                        />
-                      )}
-                      <div className="flex-1">
-                        <h4 className="font-semibold text-secondary-800">
-                          {suggestion.title}
-                        </h4>
-                        {suggestion.categories && (
-                          <p className="text-sm text-secondary-500">
-                            {suggestion.categories}
-                          </p>
-                        )}
-                        <div className="flex gap-3 mt-1 text-xs text-secondary-500">
-                          {suggestion.cooking_time && (
-                            <span className="flex items-center gap-1">
-                              <ClockIcon className="w-3 h-3" />
-                              {suggestion.cooking_time} דק׳
-                            </span>
-                          )}
-                          {suggestion.difficulty && (
-                            <span className="flex items-center gap-1">
-                              <ChartBarIcon size="xs" />
-                              {suggestion.difficulty}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-secondary-500 text-center py-8">
-                  לא נמצאו הצעות חלופיות
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
+        <RecipePicker busy={loading} source={{ menuId: menu.id, ...selectedRecipe }}
+          onClose={() => setSelectedRecipe(null)} onPick={recipe => handleReplaceRecipe(recipe.id)} />
       )}
 
       {/* Recipe View Modal */}
       <Modal
         isOpen={!!viewingRecipe || loadingRecipe}
         onClose={() => {
+          recipeRequest.current++;
+          setLoadingRecipe(false);
           setViewingRecipe(null);
         }}
         title={viewingRecipe?.title ?? undefined}
@@ -877,207 +563,73 @@ const MenuDisplay: React.FC<MenuDisplayProps> = ({
         )}
       </Modal>
 
-      {/* Add Recipe to Meal Modal */}
-      {addingToMeal && (
-        <div
-          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
-          onClick={() => {
-            setAddingToMeal(null);
-            setAddRecipeSearchQuery('');
-            setAddRecipeSearchResults([]);
-          }}
-        >
-          <div
-            className="bg-white rounded-lg p-6 max-w-2xl w-full max-h-[80vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-bold text-secondary-800">
-                הוסף מתכון לארוחה
-              </h3>
-              <button
-                onClick={() => {
-                  setAddingToMeal(null);
-                  setAddRecipeSearchQuery('');
-                  setAddRecipeSearchResults([]);
-                }}
-                className="text-secondary-500 hover:text-secondary-700"
-              >
-                <XIcon size="md" />
-              </button>
-            </div>
-
-            {/* Search Input */}
-            <div className="mb-4">
-              <div className="relative">
-                <input
-                  type="search"
-                  placeholder="חפש מתכון להוסיף..."
-                  value={addRecipeSearchQuery}
-                  onChange={(e) => setAddRecipeSearchQuery(e.target.value)}
-                  onKeyPress={(e) => {
-                    if (e.key === 'Enter') {
-                      performAddRecipeSearch(addRecipeSearchQuery);
-                    }
-                  }}
-                  className="w-full px-4 py-2 border border-secondary-200 rounded-lg
-                           bg-white focus:border-primary-300 focus:ring-2 focus:ring-primary-100
-                           outline-none transition-all duration-200"
-                />
-
-                <button
-                  type="button"
-                  onClick={() => performAddRecipeSearch(addRecipeSearchQuery)}
-                  disabled={isAddRecipeSearching || !addRecipeSearchQuery.trim()}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary-500 hover:text-primary-500 transition-colors disabled:opacity-50"
-                >
-                  {isAddRecipeSearching ? (
-                    <Spinner size="sm" />
-                  ) : (
-                    <SearchIcon size="md" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Search Results */}
-            {addRecipeSearchResults.length > 0 ? (
-              <div>
-                <h4 className="text-sm font-semibold text-secondary-700 mb-2">
-                  תוצאות חיפוש ({addRecipeSearchResults.length}):
-                </h4>
-                <div className="space-y-3">
-                  {addRecipeSearchResults.map((recipe) => (
-                    <div
-                      key={recipe.id}
-                      className="flex items-start gap-4 p-4 bg-secondary-50 rounded-lg
-                               hover:bg-secondary-100 transition-colors cursor-pointer"
-                      onClick={() => handleAddRecipeToMeal(addingToMeal, recipe.id)}
-                    >
-                      {recipe.image_url && (
-                        <img
-                          src={recipe.image_url}
-                          alt={recipe.title ?? ''}
-                          className="w-16 h-16 object-cover rounded-md"
-                        />
-                      )}
-                      <div className="flex-1">
-                        <h4 className="font-semibold text-secondary-800">
-                          {recipe.title}
-                        </h4>
-                        {recipe.categories && recipe.categories.length > 0 && (
-                          <p className="text-sm text-secondary-500">
-                            {recipe.categories.join(', ')}
-                          </p>
-                        )}
-                        <div className="flex gap-3 mt-1 text-xs text-secondary-500">
-                          {recipe.preparation_time && (
-                            <span className="flex items-center gap-1">
-                              <ClockIcon className="w-3 h-3" />
-                              {recipe.preparation_time} דק׳
-                            </span>
-                          )}
-                          {recipe.difficulty && (
-                            <span className="flex items-center gap-1">
-                              <ChartBarIcon size="xs" />
-                              {recipe.difficulty}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="text-center py-8 text-secondary-500">
-                <p>חפש מתכון כדי להוסיף</p>
-              </div>
-            )}
-          </div>
-        </div>
+      {addingToMeal !== null && (
+        <RecipePicker adding busy={loading} onClose={() => setAddingToMeal(null)}
+          onPick={recipe => handleAddRecipeToMeal(addingToMeal, recipe.id)} />
       )}
 
       {/* Add Meal Modal */}
-      {showAddMealModal && (
-        <div
-          className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4"
-          onClick={() => setShowAddMealModal(false)}
-        >
-          <div
-            className="bg-white rounded-lg p-6 max-w-md w-full"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-xl font-bold text-secondary-800">
-                הוסף ארוחה חדשה
-              </h3>
-              <button
-                onClick={() => setShowAddMealModal(false)}
-                className="text-secondary-500 hover:text-secondary-700"
-              >
-                <XIcon size="md" />
-              </button>
-            </div>
+      <Modal title="הוסף ארוחה חדשה" isOpen={showAddMealModal} size="sm"
+        onClose={() => { if (!loading) setShowAddMealModal(false); }}>
+        <div className="space-y-4">
+          <div>
+            <label htmlFor="meal-type" className="block text-sm font-medium mb-2 text-secondary-700">
+              סוג ארוחה *
+            </label>
+            <select
+              id="meal-type" disabled={loading}
+              value={newMealType}
+              onChange={(e) => setNewMealType(e.target.value)}
+              className="w-full p-2 border border-secondary-200 rounded-lg
+                       bg-white text-secondary-900
+                       focus:ring-2 focus:ring-primary-100 transition-all"
+            >
+              <option value="ארוחת ערב שבת">ארוחת ערב שבת</option>
+              <option value="ארוחת בוקר שבת">ארוחת בוקר שבת</option>
+              <option value="ארוחת צהריים שבת">ארוחת צהריים שבת</option>
+              <option value="סעודה שלישית">סעודה שלישית</option>
+              <option value="ארוחת בוקר">ארוחת בוקר</option>
+              <option value="ארוחת צהריים">ארוחת צהריים</option>
+              <option value="ארוחת ערב">ארוחת ערב</option>
+              <option value="קידוש">קידוש</option>
+            </select>
+          </div>
 
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium mb-2 text-secondary-700">
-                  סוג ארוחה *
-                </label>
-                <select
-                  value={newMealType}
-                  onChange={(e) => setNewMealType(e.target.value)}
-                  className="w-full p-2 border border-secondary-200 rounded-lg
-                           bg-white text-secondary-900
-                           focus:ring-2 focus:ring-primary-100 transition-all"
-                >
-                  <option value="ארוחת ערב שבת">ארוחת ערב שבת</option>
-                  <option value="ארוחת בוקר שבת">ארוחת בוקר שבת</option>
-                  <option value="ארוחת צהריים שבת">ארוחת צהריים שבת</option>
-                  <option value="סעודה שלישית">סעודה שלישית</option>
-                  <option value="ארוחת בוקר">ארוחת בוקר</option>
-                  <option value="ארוחת צהריים">ארוחת צהריים</option>
-                  <option value="ארוחת ערב">ארוחת ערב</option>
-                  <option value="קידוש">קידוש</option>
-                </select>
-              </div>
+          <div>
+            <label htmlFor="meal-time" className="block text-sm font-medium mb-2 text-secondary-700">
+              שעת הארוחה (אופציונלי)
+            </label>
+            <input
+              type="time"
+              id="meal-time" disabled={loading}
+              value={newMealTime}
+              onChange={(e) => setNewMealTime(e.target.value)}
+              className="w-full p-2 border border-secondary-200 rounded-lg
+                       bg-white text-secondary-900
+                       focus:ring-2 focus:ring-primary-100 transition-all"
+            />
+          </div>
 
-              <div>
-                <label className="block text-sm font-medium mb-2 text-secondary-700">
-                  שעת הארוחה (אופציונלי)
-                </label>
-                <input
-                  type="time"
-                  value={newMealTime}
-                  onChange={(e) => setNewMealTime(e.target.value)}
-                  className="w-full p-2 border border-secondary-200 rounded-lg
-                           bg-white text-secondary-900
-                           focus:ring-2 focus:ring-primary-100 transition-all"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-4">
-                <Button
-                  onClick={handleAddMeal}
-                  disabled={loading || !newMealType.trim()}
-                  variant="primary"
-                  className="flex-1"
-                >
-                  הוסף
-                </Button>
-                <Button
-                  onClick={() => setShowAddMealModal(false)}
-                  variant="secondary"
-                  className="flex-1"
-                >
-                  ביטול
-                </Button>
-              </div>
-            </div>
+          <div className="flex gap-2 pt-4">
+            <Button
+              onClick={handleAddMeal}
+              disabled={loading || !newMealType.trim()}
+              variant="primary"
+              className="flex-1"
+            >
+              הוסף
+            </Button>
+            <Button
+              disabled={loading}
+              onClick={() => setShowAddMealModal(false)}
+              variant="secondary"
+              className="flex-1"
+            >
+              ביטול
+            </Button>
           </div>
         </div>
-      )}
+      </Modal>
 
       {loading && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">

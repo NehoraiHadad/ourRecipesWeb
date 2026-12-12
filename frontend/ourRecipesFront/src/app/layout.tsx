@@ -9,7 +9,9 @@ import { FeatureAnnouncementProvider } from '@/context/FeatureAnnouncementContex
 import { FavoritesProvider } from '@/contexts/FavoritesContext'
 import { SearchProvider } from '@/contexts/SearchContext'
 import { RecipeHistoryProvider } from '@/contexts/RecipeHistoryContext'
+import { ReadingThemeSync } from '@/components/FontSwitcher'
 import './globals.css'
+import './evening.css'
 
 const heebo = Heebo({
   subsets: ['hebrew'],
@@ -68,7 +70,6 @@ const uriyah = localFont({
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
   themeColor: '#22c7a0'
 }
 
@@ -76,7 +77,7 @@ export const metadata: Metadata = {
   title: 'Our Recipes',
   description: 'המתכונים המשפחתיים שלנו',
   manifest: '/manifest.json',
-  metadataBase: new URL('http://localhost'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://recipes.nehoraihadad.com'),
   icons: {
     icon: [
       { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
@@ -104,10 +105,15 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="he" dir="rtl"
+    <html lang="he" dir="rtl" suppressHydrationWarning
       className={`${heebo.variable} ${alemnew.variable} ${amit.variable} ${aviya.variable} ${omer.variable} ${savyon.variable} ${shilo.variable} ${shir.variable} ${uriyah.variable}`}
     >
+      <head>
+        {/* Set the saved palette before paint without reading browser state during SSR. */}
+        <script dangerouslySetInnerHTML={{ __html: "try{if(localStorage.getItem('reading-theme')==='evening')document.documentElement.dataset.theme='evening'}catch{}" }} />
+      </head>
       <body className="bg-secondary-50 bg-paper text-secondary-900 max-h-screen overflow-hidden">
+        <ReadingThemeSync />
         <AuthProvider>
           <NotificationProvider>
             <FeatureAnnouncementProvider>

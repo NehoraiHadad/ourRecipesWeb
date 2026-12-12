@@ -61,3 +61,17 @@ it('explains an omitted object and uses a stated oven setting for a baking quest
   expect(recipeTurn(r,{},2,'באיזה חום לאפות?')?.reply).toContain(lines[0]);
   expect(recipeTurn(r,{},2,'כמה זמן לאפות?')?.reply).toContain('לא מצוין');
 });
+
+it('reads Hebrew temperature and time questions without silently switching actions', () => {
+  const r = activeRecipe(7, 'עוגה', ['לחמם תנור ל־170°', 'אופים 25 דקות', 'להגיש'], []);
+  expect(recipeTurn(r, {}, 1, 'על כמה מעלות לאפות?')).toEqual({
+    reply: expect.stringContaining('170°'), writes: []
+  });
+  expect(recipeTurn(r, {}, 1, 'כמה דקות אופים את זה?')?.reply).toContain('25 דקות');
+  expect(recipeTurn(r, {}, 2, 'כמה דקות?')?.reply).toContain('לא מצוין');
+});
+
+it('keeps decimals and time ranges when stripping list numbers', () => {
+  const r = activeRecipe(7, 'עוגה', ['1.5 כוסות מים', '2-3 דקות', '3. לערבב'], []);
+  expect(r.actions.map(a => a.source)).toEqual(['1.5 כוסות מים', '2-3 דקות', 'לערבב']);
+});

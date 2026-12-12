@@ -1,22 +1,17 @@
 /**
  * POST /api/recipes/reformat
  * AI reformatting of recipe text
- *
- * @note Authentication will be added in Phase 3
  */
+import { readTextFields } from '@/lib/ai/gemini/requestText';
 import { NextRequest } from 'next/server';
 import { reformatRecipe } from '@/lib/services/aiService';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError, BadRequestError } from '@/lib/utils/api-errors';
+import { handleApiError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-
-    if (!body.text) {
-      throw BadRequestError('text is required');
-    }
+    const body = await readTextFields(request, 'text');
 
     logger.debug({ textLength: body.text.length }, 'Reformatting recipe');
 

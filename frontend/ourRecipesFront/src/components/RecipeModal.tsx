@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import React, { useState } from "react";
 import type { SerializedRecipe } from "@/lib/serializers/recipeTypes";
 import { formatIngredient } from "@/lib/recipes/ingredientParser";
@@ -34,6 +35,7 @@ const RecipeModal: React.FC<RecipeModalProps> = ({
     try {
       // Single update route: `PUT /api/recipes/:telegram_id`, body `{ newText, image }`.
       const updated = await RecipeService.saveRecipe(recipe.telegram_id, {
+        expectedUpdatedAt: recipe.updated_at,
         newText: editedRecipe.raw_content,
         image: editedRecipe.image_url,
       });
@@ -182,7 +184,7 @@ const RecipeModal: React.FC<RecipeModalProps> = ({
           >
             <div className="p-3">
               {recipe.image_url ? (
-                <img
+                <Image unoptimized width={900} height={900}
                   src={recipe.image_url}
                   alt={recipe.title ?? ''}
                   className="w-full h-auto rounded"

@@ -34,6 +34,14 @@ describe('POST /api/recipes/generate-image', () => {
     expect(generateRecipeImageMock).not.toHaveBeenCalled();
   });
 
+  it.each([null, 5, {}, [], '   ', 'https://example.org', 'א'.repeat(12001)])(
+    'rejects unusable content before requesting a paid image (case %#)', async recipeContent => {
+      const response = await POST(postRequest({ recipeContent }));
+      expect(response.status).toBe(400);
+      expect(generateRecipeImageMock).not.toHaveBeenCalled();
+    }
+  );
+
   it('returns the Blob URL from the AI service as image_url', async () => {
     generateRecipeImageMock.mockResolvedValue('https://blob.vercel-storage.com/recipes/image-abc.jpg');
 

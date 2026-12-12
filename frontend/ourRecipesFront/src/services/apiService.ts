@@ -102,7 +102,6 @@ class ApiService {
   private errorInterceptors: ErrorInterceptor[] = [];
   private cache = new Map<string, { data: any; timestamp: number }>();
   private readonly cacheDuration = 5 * 60 * 1000; // 5 minutes
-  private offlineQueue: Array<{ endpoint: string; options: CustomRequestOptions }> = [];
   private metrics = {
     requestCount: 0,
     errorCount: 0,
@@ -118,10 +117,6 @@ class ApiService {
   constructor() {
     // Initialize offline detection
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', this.processOfflineQueue.bind(this));
-      window.addEventListener('offline', () => {
-        console.log('Device is offline');
-      });
       // Persistent caching is a nice-to-have: environments without IndexedDB
       // (private modes, jsdom in tests) must not break the whole service.
       this.initIndexedDB().catch(() => {
@@ -274,24 +269,6 @@ class ApiService {
     return typeof navigator !== 'undefined' ? navigator.onLine : true;
   }
 
-  private async processOfflineQueue(): Promise<void> {
-    if (!this.isDeviceOnline() || this.offlineQueue.length === 0) return;
-
-    console.log(`Processing ${this.offlineQueue.length} queued requests`);
-    
-    const queue = [...this.offlineQueue];
-    this.offlineQueue = [];
-
-    for (const request of queue) {
-      try {
-        await this.fetch(request.endpoint, request.options);
-      } catch (error) {
-        console.error('Failed to process queued request:', error);
-        this.offlineQueue.push(request);
-      }
-    }
-  }
-
   // Request batching
   private async batchRequests<T>(endpoint: string, options: CustomRequestOptions): Promise<T> {
     const batchKey = this.getCacheKey(endpoint, options);
@@ -403,8 +380,7 @@ class ApiService {
 
     // Handle offline state
     if (!this.isDeviceOnline() && options.method !== 'GET') {
-      this.offlineQueue.push({ endpoint, options });
-      throw new NetworkError('Device is offline. Request queued for later.');
+      throw new NetworkError('אין חיבור לרשת. השינוי לא נשמר, נסו שוב לאחר החיבור.');
     }
 
     // Handle request batching for GET requests
@@ -431,12 +407,6 @@ class ApiService {
         ...fetchOptions.headers,
       };
 
-      console.log('🌐 API Request:', {
-        url: fullUrl,
-        method: fetchOptions.method || 'GET',
-        headers: requestHeaders,
-        hasBody: !!fetchOptions.body
-      });
 
       const response = await fetch(fullUrl, {
         ...fetchOptions,
@@ -445,13 +415,6 @@ class ApiService {
         signal: controller.signal,
       });
 
-      console.log('📥 API Response:', {
-        url: fullUrl,
-        status: response.status,
-        statusText: response.statusText,
-        ok: response.ok,
-        headers: Object.fromEntries(response.headers.entries())
-      });
 
       const success = response.ok;
       this.updateMetrics(startTime, success);
@@ -461,12 +424,6 @@ class ApiService {
 
       if (!interceptedResponse.ok) {
         const errorData = await interceptedResponse.json().catch(() => ({}));
-        console.error('❌ API Error Response:', {
-          url: fullUrl,
-          status: interceptedResponse.status,
-          statusText: interceptedResponse.statusText,
-          errorData
-        });
         throw new ApiError(
           interceptedResponse.status,
           extractErrorMessage(errorData),
@@ -486,15 +443,6 @@ class ApiService {
 
       return data;
     } catch (error) {
-      console.error('❌ API Request Failed:', {
-        url: `${API_URL}${endpoint}`,
-        error,
-        errorName: error instanceof Error ? error.name : 'Unknown',
-        errorMessage: error instanceof Error ? error.message : String(error),
-        isApiError: error instanceof ApiError,
-        isAbortError: error instanceof Error && error.name === 'AbortError',
-        isNetworkError: error instanceof TypeError
-      });
 
       this.updateMetrics(startTime, false);
 

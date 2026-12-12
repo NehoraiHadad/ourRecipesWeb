@@ -40,6 +40,12 @@ vi.mock('@/services/apiService', () => ({
 }));
 
 import Search from '../components/Search';
+import Recipes from '../components/Recipes';
+import { FavoritesProvider } from '../contexts/FavoritesContext';
+
+vi.mock('@/context/AuthContext', () => ({
+  useAuthContext: () => ({ authState: { user: { id: 'recipe-card-test' } } })
+}));
 import { apiService } from '@/services/apiService';
 
 const getMock = vi.mocked(apiService.get);
@@ -122,8 +128,19 @@ describe('Search Component', () => {
     });
   });
 
-  // The service always appends `page`/`pageSize` — it drains the paginated
-  // route so the UI gets the complete result set, as Flask used to return.
+  it('preserves results on failure and retries the search on demand', async () => {
+    render(<Search onSearch={mockOnSearch} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalled());
+    getMock.mockRejectedValueOnce(new Error('offline'));
+    const submit = screen.getByRole('button', { name: 'חפש' });
+    await userEvent.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('לא הצלחנו לחפש כרגע');
+    expect(mockOnSearch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'ניסיון חוזר' }));
+    await waitFor(() => expect(mockOnSearch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('searches /api/recipes/search with the typed query', async () => {
     render(<Search onSearch={mockOnSearch} />);
 
@@ -239,5 +256,75 @@ describe('Search Component', () => {
       ingredients: [{ name: 'קמח' }],
       raw_content: 'כותרת: עוגת שוקולד\nרשימת מצרכים:\n-קמח'
     });
+  });
+
+  it('shows smart search criteria and lets users search the original words instead', async () => {
+    render(<Search onSearch={mockOnSearch} />);
+    const query = 'מרק עם עדשים בלי חלב עד 30 דקות';
+    await userEvent.type(screen.getByRole('combobox'), query + '{Enter}');
+    await waitFor(() => expect(mockOnSearch).toHaveBeenCalledTimes(1));
+    const lastParams = () => new URLSearchParams(calledEndpoints()
+      .filter(endpoint => endpoint.startsWith('/api/recipes/search?')).at(-1)?.split('?')[1]);
+    expect(lastParams().get('query')).toBe('מרק');
+    expect(lastParams().get('includeTerms')).toBe('עדשים');
+    expect(lastParams().get('excludeTerms')).toBe('חלב');
+    expect(lastParams().get('maxPrepTime')).toBe('30');
+    expect(screen.getByText(/יש לבדוק אלרגנים/)).toBeVisible();
+    await userEvent.click(screen.getByRole('button', { name: 'חיפוש מילולי' }));
+    await waitFor(() => expect(mockOnSearch).toHaveBeenCalledTimes(2));
+    expect(lastParams().get('query')).toBe(query);
+    expect(lastParams().has('excludeTerms')).toBe(false);
+    await userEvent.click(screen.getByRole('button', { name: 'חיפוש חכם' }));
+    expect(lastParams().get('excludeTerms')).toBe('חלב');
+  });
+
+  it('selects a suggestion from the keyboard and runs exactly one search', async () => {
+    render(<Search onSearch={mockOnSearch} />);
+    const field = screen.getByRole('combobox');
+    await userEvent.type(field, 'עוגה');
+    const choice = await screen.findByRole('option', { name: 'עוגת שוקולד' });
+    await userEvent.keyboard('{ArrowDown}');
+    expect(field).toHaveAttribute('aria-activedescendant', choice.id);
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(mockOnSearch).toHaveBeenCalledTimes(1));
+    expect(field).toHaveValue('עוגת שוקולד');
+    expect(field).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('keeps collapsed filters out of keyboard navigation and closes them with Escape', async () => {
+    render(<Search onSearch={mockOnSearch} />);
+    await screen.findByText('קינוחים');
+    expect(screen.queryByRole('button', { name: 'קינוחים' })).not.toBeInTheDocument();
+    const filters = screen.getByRole('button', { name: 'חיפוש מתקדם' });
+    await userEvent.click(filters);
+    const category = screen.getByRole('button', { name: 'קינוחים' });
+    await userEvent.click(category);
+    expect(category).toHaveAttribute('aria-pressed', 'true');
+    await userEvent.keyboard('{Escape}');
+    expect(filters).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('combobox')).toHaveFocus();
+  });
+});
+
+describe('Recipe discovery', () => {
+  it('keeps the keyboard-accessible favorite button separate from opening a recipe across view modes', async () => {
+    const open = vi.fn();
+    const recipe = { ...SEARCH_ROW, difficulty: 'easy' as const, needs_review: false };
+    localStorage.removeItem('favorite-recipes:recipe-card-test');
+    localStorage.removeItem('recipeViewMode');
+    render(<FavoritesProvider><Recipes recipes={[recipe]} onRecipeClick={open} /></FavoritesProvider>);
+    const favorite = () => screen.getByRole('button', { name: 'מועדפים · עוגת שוקולד' });
+    expect(favorite()).toHaveAttribute('aria-pressed', 'false');
+    favorite().focus();
+    await userEvent.keyboard('{Enter}');
+    expect(favorite()).toHaveAttribute('aria-pressed', 'true');
+    expect(open).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTitle('תצוגת רשימה'));
+    expect(favorite()).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByText('עוגת שוקולד')).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'עוגת שוקולד' }));
+    expect(open).toHaveBeenCalledExactlyOnceWith(recipe.telegram_id);
+    localStorage.removeItem('favorite-recipes:recipe-card-test');
+    localStorage.removeItem('recipeViewMode');
   });
 });

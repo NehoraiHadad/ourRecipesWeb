@@ -15,6 +15,7 @@ import type { ParsedRecipe } from '@/lib/recipes/parser';
 
 export interface CommitUpdateInput {
   recipe: RecipeSnapshotSource;
+  expectedUpdatedAt: Date | null;
   newText: string;
   parsed: ParsedRecipe;
   imageUrl: string | null;
@@ -35,7 +36,7 @@ export async function commitUpdate(input: CommitUpdateInput): Promise<UpdatedRec
     });
 
     return tx.recipe.update({
-      where: { id: input.recipe.id },
+      where: { id: input.recipe.id, updated_at: input.expectedUpdatedAt },
       data: {
         raw_content: input.newText,
         ...recipeFieldsFromParsed(input.parsed),

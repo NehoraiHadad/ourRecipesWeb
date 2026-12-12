@@ -1,9 +1,10 @@
 'use client'
-import { useState, useRef, useEffect } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Container } from '@/components/ui/Container'
-import { Button } from '@/components/ui/Button'
+import { Navigation } from './Navigation'
+import { useNotification } from '@/context/NotificationContext'
 import { MobileMenu } from './MobileMenu'
 import { useAuthContext } from '@/context/AuthContext'
 import Logo from '../Logo'
@@ -14,6 +15,8 @@ import { authService } from '@/services/authService'
 
 export function Header() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const closeDrawer = useCallback(() => setIsMobileMenuOpen(false), [])
+  const { addNotification } = useNotification()
   const router = useRouter()
   const { setAuthState, authState } = useAuthContext()
   const [showUserMenu, setShowUserMenu] = useState(false)
@@ -22,10 +25,6 @@ export function Header() {
 
   const handleLogout = async () => {
     try {
-      console.group('Logout Process');
-      console.log('Starting logout...');
-      console.log('Current guest token:', localStorage.getItem('guest_token'));
-      
       await authService.logout();
 
       setAuthState({
@@ -37,18 +36,10 @@ export function Header() {
       });
 
       clearSearch();
-      router.push('/login');
-      console.groupEnd();
-    } catch (error) {
-      console.error('Logout failed:', error);
-      console.groupEnd();
+      router.replace('/login')
+    } catch {
+      addNotification({ type: 'error', message: 'ההתנתקות נכשלה. בדקו את החיבור ונסו שוב.' })
     }
-  };
-
-  const handleLogoClick = (e: React.MouseEvent) => {
-    e.preventDefault()
-    clearSearch()
-    router.push('/')
   }
 
   // Close user menu when clicking outside
@@ -69,44 +60,20 @@ export function Header() {
   }, [showUserMenu])
 
   return (
-    <header className="bg-white border-b border-secondary-200 sticky top-0 z-30 w-full">
+    <header className="shrink-0 bg-white border-b border-secondary-100 sticky top-0 z-30 w-full">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-white focus:p-4">דילוג לתוכן</a>
       <Container>
-        <div className="flex items-center justify-between h-16 px-4 sm:px-0">
+        <div className="flex items-center justify-between h-16 px-0">
           {/* Logo & Brand */}
-          <div onClick={handleLogoClick} className="flex items-center cursor-pointer">
+          <Link href="/" onClick={() => clearSearch()} aria-label="המתכונים שלנו, דף הבית">
             <Logo />
-          </div>
-
-          {/* Main Navigation */}
-          <nav className="hidden md:flex items-center gap-6">
-            <Link href="/" className="text-secondary-600 hover:text-secondary-900 transition-colors">
-              מתכונים
-            </Link>
-            <FeatureIndicator
-              featureId="places-info"
-            >
-              <Link href="/places" className="text-secondary-600 hover:text-secondary-900">
-                מקומות
-              </Link>
-            </FeatureIndicator>
-            <FeatureIndicator
-              featureId="menu-planner"
-            >
-              <Link href="/menus" className="text-secondary-600 hover:text-secondary-900">
-                תפריטים
-              </Link>
-            </FeatureIndicator>
-            {authState.canEdit && (
-              <Link href="/manage" className="text-secondary-600 hover:text-secondary-900 transition-colors">
-                ניהול מתכונים
-              </Link>
-            )}
-          </nav>
+          </Link>
+          <Navigation canEdit={authState.canEdit} />
 
           {/* Actions */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2">
             {/* Font Switcher */}
-            <div className="hidden md:block">
+            <div className="hidden lg:block">
               <FeatureIndicator featureId="font-selection">
                 <FontSwitcher />
               </FeatureIndicator>
@@ -114,11 +81,18 @@ export function Header() {
 
             {/* User Menu for Desktop */}
             {authState.isAuthenticated ? (
-              <div ref={userMenuRef} className="relative hidden md:block">
+              <div ref={userMenuRef}
+                onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setShowUserMenu(false) }}
+                onKeyDown={event => {
+                  if (event.key === 'Escape') {
+                    setShowUserMenu(false)
+                    userMenuRef.current?.querySelector('button')?.focus()
+                  }
+                }} className="relative hidden lg:block">
                 <button
                   onClick={() => setShowUserMenu(!showUserMenu)}
                   className="p-2 text-secondary-600 hover:text-secondary-900 transition-colors rounded-full hover:bg-secondary-50"
-                  aria-label="תפריט משתמש"
+                  aria-expanded={showUserMenu} aria-label="תפריט משתמש"
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -138,7 +112,7 @@ export function Header() {
 
                 {/* Dropdown Menu */}
                 {showUserMenu && (
-                  <div className="absolute left-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-secondary-200 py-2 z-50">
+                  <div className="surface-enter absolute left-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-secondary-200 py-2 z-50">
                     {authState.user && (
                       <div className="px-4 py-2 border-b border-secondary-200">
                         <p className="text-sm font-medium text-secondary-900">{authState.user.name}</p>
@@ -159,11 +133,9 @@ export function Header() {
             ) : (
               <Link
                 href="/login"
-                className="hidden md:block"
+                className="hidden lg:block bg-primary-900 text-white px-4 py-2 rounded-lg"
               >
-                <Button variant="primary" size="sm">
-                  התחבר
-                </Button>
+                התחבר
               </Link>
             )}
 
@@ -172,7 +144,7 @@ export function Header() {
               href="https://github.com/NehoraiHadad/ourRecipesWeb"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-secondary-600 hover:text-secondary-900 hidden sm:block"
+              className="text-secondary-600 hover:text-secondary-900 hidden xl:block"
               aria-label="Link to GitHub Page"
             >
               <svg
@@ -200,8 +172,8 @@ export function Header() {
 
             {/* Mobile Menu Button */}
             <button 
-              className="md:hidden p-2 text-secondary-600 hover:text-secondary-900"
-              aria-label="תפריט"
+              className="lg:hidden rounded-full hover:bg-primary-50 p-2.5 text-secondary-600 hover:text-secondary-900"
+              aria-label="תפריט" aria-haspopup="dialog" aria-controls="navigation-drawer" aria-expanded={isMobileMenuOpen}
               onClick={() => setIsMobileMenuOpen(true)}
             >
               <svg 
@@ -226,7 +198,8 @@ export function Header() {
       {/* Mobile Menu */}
       <MobileMenu 
         isOpen={isMobileMenuOpen} 
-        onClose={() => setIsMobileMenuOpen(false)}
+        onClose={closeDrawer}
+        authenticated={authState.isAuthenticated}
         canEdit={authState.canEdit}
         onLogout={handleLogout}
       />

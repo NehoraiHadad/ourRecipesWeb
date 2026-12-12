@@ -6,7 +6,8 @@
  * `MenuPlannerService.suggest_recipe_replacement`.
  */
 import { NextRequest } from 'next/server';
-import { Prisma } from '@prisma/client';
+import { conflictsWithDiet } from '@/lib/ai/menu/dietary';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { PLANNABLE_RECIPE } from '@/lib/recipes/visibility';
 import { requireAuth, authErrorResponse } from '@/lib/auth';
@@ -19,15 +20,17 @@ interface RouteParams {
   params: { id: string; mealId: string; recipeId: string };
 }
 
-/** Port of `MenuPlannerService.suggest_recipe_replacement`'s `course_keywords`. */
-const COURSE_KEYWORDS: Record<string, string[]> = {
-  salad: ['סלט', 'ירקות'],
-  soup: ['מרק'],
-  appetizer: ['מנה ראשונה', 'פתיח'],
-  main: ['בשר', 'עוף', 'דג', 'עיקרי'],
-  side: ['תוספת', 'אורז', 'פסטה'],
-  dessert: ['קינוח', 'עוגה', 'מתוק']
-};
+/** Saved menus use both legacy English roles and the planner's Hebrew labels. */
+function courseKeywords(course: string | null) {
+  const role = course?.trim().toLowerCase() ?? '';
+  if (/salad|סלט/.test(role)) return ['סלט', 'ירקות'];
+  if (/soup|מרק/.test(role)) return ['מרק'];
+  if (/appetizer|ראשונ|פתיח/.test(role)) return ['ראשונ', 'פתיח', 'סלט', 'מרק'];
+  if (/main|עיקר/.test(role)) return ['בשר', 'עוף', 'דג', 'עיקרי', 'פסטה', 'פשטיד', 'קציצ'];
+  if (/side|תוספ/.test(role)) return ['תוספ', 'אורז', 'פסטה', 'ירקות', 'תפוחי אדמה'];
+  if (/dessert|קינוח/.test(role)) return ['קינוח', 'עוג', 'מתוק', 'מוס'];
+  return [];
+}
 
 export async function GET(request: NextRequest, { params }: RouteParams) {
   try {
@@ -46,36 +49,34 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     if (menu.user_id !== auth.session.sub && !menu.is_public) throw ForbiddenError('Access denied');
 
     const mealRecipe = await prisma.mealRecipe.findFirst({
-      where: { menu_meal_id: mealId, recipe_id: recipeId },
+      where: { menu_meal_id: mealId, recipe_id: recipeId, meal: { menu_id: menuId } },
       select: { course_type: true }
     });
     if (!mealRecipe) throw NotFoundError('Recipe not found in meal');
 
     const conditions: Prisma.RecipeWhereInput[] = [];
 
-    if (menu.dietary_type === 'MEAT') {
-      conditions.push({
-        OR: [
-          { categories: { contains: 'בשר' } },
-          { categories: { contains: 'עוף' } },
-          { categories: { contains: 'דגים' } }
-        ]
-      });
-    } else if (menu.dietary_type === 'DAIRY') {
-      conditions.push({
-        OR: [{ categories: { contains: 'חלבי' } }, { categories: { contains: 'גבינה' } }]
-      });
+    // Require positive evidence when a diet was requested. A tagged parve
+    // dish can accompany either kind of meal (especially sides and desserts).
+    if (menu.dietary_type) {
+      const tags = ['פרווה', 'פרוה', 'טבעונ'];
+      if (menu.dietary_type === 'MEAT') tags.push('בשר', 'עוף', 'דגים');
+      if (menu.dietary_type === 'DAIRY') tags.push('חלבי', 'גבינ');
+      conditions.push({ OR: tags.map(tag => ({ categories: { contains: tag } })) });
     }
 
-    const keywords = COURSE_KEYWORDS[mealRecipe.course_type ?? ''] ?? [];
+    const keywords = courseKeywords(mealRecipe.course_type);
     if (keywords.length > 0) {
-      conditions.push({ OR: keywords.map((kw) => ({ categories: { contains: kw } })) });
+      conditions.push({ OR: keywords.flatMap(keyword => [
+        { categories: { contains: keyword } }, { title: { contains: keyword } }
+      ]) });
     }
 
     const suggestions = await prisma.recipe.findMany({
       where: {
         ...PLANNABLE_RECIPE,
         id: { not: recipeId },
+        meal_recipes: { none: { meal: { menu_id: menuId } } },
         AND: conditions
       },
       select: {
@@ -88,11 +89,16 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
         preparation_time: true,
         image_url: true
       },
-      take: 10
+      orderBy: { id: 'desc' },
+      take: 40
     });
 
+    const compatible = suggestions
+      .filter(recipe => !conflictsWithDiet(recipe.categories, menu.dietary_type))
+      .slice(0, 10);
+
     return Response.json({
-      suggestions: suggestions.map((r) => ({
+      suggestions: compatible.map((r) => ({
         id: r.id,
         telegram_id: r.telegram_id,
         title: r.title,

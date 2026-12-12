@@ -31,7 +31,7 @@ function notificationReducer(state: NotificationState, action: NotificationActio
     case 'ADD_NOTIFICATION':
       return {
         notifications: [
-          ...state.notifications,
+          ...(action.payload.type === 'error' ? state.notifications.filter(n => n.type !== 'success') : state.notifications).slice(-2),
           { ...action.payload, id: crypto.randomUUID() }
         ]
       }
@@ -66,7 +66,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-      <div className="fixed bottom-4 right-4 z-50 space-y-2">
+      <div className="fixed top-16 right-4 left-4 sm:left-auto z-[70] space-y-2">
         {state.notifications.map(notification => (
           <Toast
             key={notification.id}

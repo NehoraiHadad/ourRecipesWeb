@@ -18,6 +18,7 @@
  * that the main Telegram channel is gone, so this is a single DB delete.
  */
 import { NextRequest } from 'next/server';
+import { generateShareToken } from '@/lib/serializers/menu';
 import { prisma } from '@/lib/prisma';
 import { successResponse } from '@/lib/utils/api-response';
 import {
@@ -68,6 +69,7 @@ export async function GET(
     // Prisma row's uppercase members.
     return successResponse({
       ...serializeMenu(menu as MenuRow),
+      ...(menu.user_id === userId ? { shopping_shared: Boolean(menu.shopping_link_hash) } : {}),
       shopping_list_items: menu.shopping_list_items
     });
   } catch (error) {
@@ -100,6 +102,7 @@ export async function PUT(
     if ('name' in body) data.name = body.name;
     if ('description' in body) data.description = body.description;
     if ('is_public' in body) data.is_public = body.is_public;
+    if (body.is_public === false) data.share_token = generateShareToken();
 
     await prisma.menu.update({ where: { id: menuId }, data });
 

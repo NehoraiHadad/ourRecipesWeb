@@ -2,18 +2,20 @@
  * GET /api/recipes/:telegram_id
  * Get single recipe by telegram_id
  *
- * Returns full recipe with relations (user_recipes, versions)
+ * Returns public recipe fields without user relations or version history.
  * Uses telegram_id for compatibility with Flask API
  */
 import { NextRequest } from 'next/server';
+import { recipeShareProof } from '@/lib/recipes/share';
 import { prisma } from '@/lib/prisma';
 import { requireEditPermission, authErrorResponse } from '@/lib/auth';
 import {
+  recipeSelect, serializeRecipe,
   recipeWithRelationsSelect,
   serializeRecipeWithRelations
 } from '@/lib/serializers/recipe';
 import { successResponse, noContentResponse } from '@/lib/utils/api-response';
-import { handleApiError, NotFoundError, BadRequestError } from '@/lib/utils/api-errors';
+import { handleApiError, ConflictError, NotFoundError, BadRequestError } from '@/lib/utils/api-errors';
 import { validateTelegramId, parseBody } from '@/lib/utils/api-validation';
 import { parseRecipeMessage } from '@/lib/recipes/parser';
 import { decodeBase64Image, uploadRecipeImage, isHttpsImageUrl } from '@/lib/recipes/image';
@@ -41,7 +43,7 @@ export async function GET(
         ...VISIBLE_RECIPE,
         telegram_id: telegramId
       },
-      select: recipeWithRelationsSelect
+      select: recipeSelect
     });
 
     if (!recipe) {
@@ -51,13 +53,21 @@ export async function GET(
 
     logger.info({ recipeId: recipe.id, telegramId }, 'Recipe fetched');
 
-    return successResponse(serializeRecipeWithRelations(recipe));
+    return successResponse({
+      ...serializeRecipe(recipe),
+      user_recipes: [],
+      versions: [],
+      // Negative ids require a session in middleware. Only their holders get a proof.
+      ...(telegramId < 0 ? { shareProof: recipeShareProof(recipe) } : {})
+    });
   } catch (error) {
     return handleApiError(error);
   }
 }
 
 interface UpdateRecipeBody {
+  expectedUpdatedAt?: string | null;
+  resolveReview?: boolean;
   newText?: string;
   image?: string | null;
 }
@@ -102,6 +112,11 @@ export async function PUT(
       throw NotFoundError('Recipe not found');
     }
 
+    if (body.expectedUpdatedAt !== undefined &&
+        body.expectedUpdatedAt !== (recipe.updated_at?.toISOString() ?? null)) {
+      throw ConflictError('המתכון השתנה. העתיקו את הטיוטה ופתחו את הגרסה העדכנית לפני שמירה.');
+    }
+
     // AI-generated images (Wave 2A) already come back as a Blob URL — only a
     // manual upload still needs decode + upload. A URL equal to the recipe's
     // current image_url is not a change (the edit form always resubmits it).
@@ -112,6 +127,14 @@ export async function PUT(
 
     // Matches RecipeService.update_recipe: unchanged content + no new image -> no-op.
     if (recipe.raw_content === newText && !hasNewImage) {
+      if (body.resolveReview === true && recipe.needs_review) {
+        const reviewed = await prisma.recipe.update({
+          where: { id: recipe.id, updated_at: recipe.updated_at },
+          data: { needs_review: false },
+          select: recipeWithRelationsSelect
+        });
+        return successResponse(serializeRecipeWithRelations(reviewed));
+      }
       logger.debug({ telegramId }, 'Recipe update skipped — content unchanged');
       return successResponse(serializeRecipeWithRelations(recipe));
     }
@@ -128,6 +151,7 @@ export async function PUT(
     const parsed = parseRecipeMessage(newText);
 
     const updated = await commitUpdate({
+      expectedUpdatedAt: recipe.updated_at,
       recipe,
       newText,
       parsed,
@@ -139,6 +163,9 @@ export async function PUT(
 
     return successResponse(serializeRecipeWithRelations(updated));
   } catch (error) {
+    if ((error as { code?: string })?.code === 'P2025') {
+      return handleApiError(ConflictError('המתכון השתנה בזמן השמירה. פתחו את הגרסה העדכנית.'));
+    }
     return handleApiError(error);
   }
 }

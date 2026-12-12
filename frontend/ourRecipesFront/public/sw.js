@@ -119,3 +119,30 @@ self.addEventListener('fetch', event => {
       (await cache.match(event.request)) || fetch(event.request)));
   }
 });
+
+// A static shell for the last list opened in this tab. Always use live HTML when available.
+const shoppingShell = '/shopping-offline.html';
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open('shopping-shell-v1').then(cache => cache.add(shoppingShell)).catch(() => {}));
+});
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url);
+  if (event.request.mode === 'navigate' && url.origin === self.location.origin &&
+      /^\/menus\/\d+\/shopping-list\/?$/.test(url.pathname)) {
+    event.respondWith(fetch(event.request).catch(async () =>
+      (await caches.match(shoppingShell)) || Response.error()));
+  }
+});
+
+// Only the empty reader is cached. Never cache a recipe response or auth data.
+const readerShell = '/offline-recipes.html';
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open('recipe-reader-v1').then(cache => cache.add(readerShell)).catch(() => {}));
+});
+self.addEventListener('fetch', event => {
+  const url = new URL(event.request.url);
+  if (event.request.mode !== 'navigate' || event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname !== '/' && url.pathname !== readerShell && !/^\/recipe\/-?\d+\/?$/.test(url.pathname)) return;
+  event.respondWith(fetch(event.request).catch(async () =>
+    (await caches.match(readerShell)) || Response.error()));
+});

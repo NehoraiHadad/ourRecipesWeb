@@ -6,9 +6,9 @@ export default function MainLayout({
   children: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col min-h-screen">
+    <div className="flex flex-col h-screen h-dvh">
       <Header />
-      <main className="flex-1 w-full overflow-y-auto overflow-x-hidden">
+      <main id="main-content" tabIndex={-1} className="outline-none min-h-0 flex-1 w-full overflow-y-auto overflow-x-hidden">
         {children}
       </main>
     </div>

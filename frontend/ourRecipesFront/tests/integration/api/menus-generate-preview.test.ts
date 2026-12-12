@@ -34,6 +34,7 @@ const BODY = {
   servings: 6,
   dietary_type: 'meat',
   meal_types: ['ארוחת ערב'],
+  description: 'ארוחה בחצר',
   special_requests: 'בלי חריף'
 };
 
@@ -82,7 +83,7 @@ describe('POST /api/menus/generate-preview', () => {
     expect(course.ai_reason).toBe('מנה מרכזית חגיגית');
     expect(course.recipe_id).toBe(5);
     expect(generateMenuPreview).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'תפריט שבת', servings: 6, meal_types: ['ארוחת ערב'] })
+      expect.objectContaining({ name: 'תפריט שבת', description: 'ארוחה בחצר', servings: 6, meal_types: ['ארוחת ערב'] })
     );
   });
 
@@ -92,6 +93,14 @@ describe('POST /api/menus/generate-preview', () => {
 
     expect(noName.status).toBe(400);
     expect(noMeals.status).toBe(400);
+    expect(generateMenuPreview).not.toHaveBeenCalled();
+  });
+
+  it.each([{ name: '  ' }, { servings: 51 }, { servings: 2.5 }, { meal_types: [null] },
+    { special_requests: { text: 'unexpected' } }, { dietary_type: 'other' }
+  ])('rejects malformed preference fields before using tools (%#)', async override => {
+    expect((await POST(previewRequest({ ...BODY, ...override }))).status).toBe(400);
+    expect(prismaMock.recipe.count).not.toHaveBeenCalled();
     expect(generateMenuPreview).not.toHaveBeenCalled();
   });
 

@@ -1,91 +1,136 @@
-import React, { useState, useEffect } from 'react';
+import ShoppingLink from './menu/ShoppingLink';
+import { useVisibleRefresh } from '@/hooks/useVisibleRefresh';
+import styles from './menu/Menu.module.css';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { menuService } from '@/services/menuService';
 import { useNotification } from '@/context/NotificationContext';
 import { Button } from '@/components/ui/Button';
 import Spinner from '@/components/ui/Spinner';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
-import type { ShoppingList, ShoppingListItem } from '@/types';
+import { usePendingItems } from '@/hooks/useShoppingSync';
+import { pendingItems, cachedShopping, cacheShopping, discardBlocked, flushShopping, queueCheck } from '@/services/shoppingSync';
+import type { ShoppingList } from '@/types';
 
 interface ShoppingListDisplayProps {
   menuId: number;
-  menuName?: string;
+  owner: string;
 }
 
 const ShoppingListDisplay: React.FC<ShoppingListDisplayProps> = ({
   menuId,
-  menuName,
+  owner,
 }) => {
   const router = useRouter();
   const { addNotification } = useNotification();
 
   const [shoppingList, setShoppingList] = useState<ShoppingList>({});
-  const [loading, setLoading] = useState<boolean>(true);
-  const [regenerating, setRegenerating] = useState<boolean>(false);
-  const [checkedItems, setCheckedItems] = useState<Set<number>>(new Set());
-  const [showRegenerateConfirm, setShowRegenerateConfirm] = useState<boolean>(false);
+  const [menuName, setMenuName] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [regenerating, setRegenerating] = useState(false);
+  const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
+  const pending = usePendingItems(owner, menuId);
+  const [missingOnly, setMissingOnly] = useState(false);
+  const [lastChecked, setLastChecked] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [syncError, setSyncError] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const generation = useRef(0);
+  const checkedItems = new Set(Object.values(shoppingList).flat()
+    .filter(item => pending.get(item.id)?.checked ?? item.is_checked).map(item => item.id));
+  const blocked = Array.from(pending.values()).some(item => item.blocked || item.attempts >= 3);
 
-  // Load shopping list
-  useEffect(() => {
-    loadShoppingList();
-  }, [menuId]);
-
-  const loadShoppingList = async () => {
-    setLoading(true);
-
+  const loadShoppingList = useCallback(async () => {
+    const id = ++generation.current;
+    setLoadError(false);
     try {
-      const response = await menuService.getShoppingList(menuId);
-
-      if (response.shopping_list) {
-        setShoppingList(response.shopping_list);
-
-        // Initialize checked items
-        const checked = new Set<number>();
-        Object.values(response.shopping_list).forEach((items) => {
-          items.forEach((item) => {
-            if (item.is_checked) {
-              checked.add(item.id);
-            }
-          });
-        });
-        setCheckedItems(checked);
-      }
+      if (pendingItems(owner, menuId).size) await flushShopping(owner);
+      const [{ menu }, { shopping_list: list }] = await Promise.all([
+        menuService.getMenu(menuId), menuService.getShoppingList(menuId)
+      ]);
+      if (generation.current !== id) return;
+      if (!menu || !list) throw new Error('Missing shopping list');
+      setShared(Boolean(menu.shopping_shared));
+      setMenuName(menu.name);
+      setReadOnly(String(menu.user_id) !== owner);
+      setShoppingList(list);
+      if (String(menu.user_id) === owner) cacheShopping(owner, menuId, menu.name, list);
+      setOffline(false);
     } catch (error) {
-      console.error('Error loading shopping list:', error);
-      addNotification({ message: 'שגיאה בטעינת רשימת הקניות', type: 'error' });
+      if (generation.current !== id) return;
+      const status = (error as { status?: number }).status;
+      const saved = (!status || status === 408 || status >= 500) && cachedShopping(owner, menuId);
+      if (saved) {
+        setMenuName(saved.name);
+        setShoppingList(saved.list);
+        setOffline(true);
+      } else setLoadError(true);
     } finally {
-      setLoading(false);
+      if (generation.current === id) setLoading(false);
     }
-  };
+  }, [owner, menuId]);
 
-  // Toggle item checked status
-  const handleToggleItem = async (itemId: number) => {
-    const isChecked = checkedItems.has(itemId);
-    const newChecked = new Set(checkedItems);
+  const invalidate = useCallback(() => { generation.current++; }, []);
+  useEffect(() => {
+    void loadShoppingList();
+    const disconnected = () => setOffline(true);
+    const connected = () => { void flushShopping(owner).then(loadShoppingList); };
+    window.addEventListener('offline', disconnected);
+    window.addEventListener('online', connected);
+    return () => {
+      invalidate();
+      window.removeEventListener('offline', disconnected);
+      window.removeEventListener('online', connected);
+    };
+  }, [invalidate, loadShoppingList, owner]);
 
-    if (isChecked) {
-      newChecked.delete(itemId);
-    } else {
-      newChecked.add(itemId);
-    }
-
-    setCheckedItems(newChecked);
-
+  useVisibleRefresh(shared && !offline && !regenerating && !pending.size, async () => {
+    const version = generation.current;
     try {
-      await menuService.updateShoppingItemStatus(itemId, !isChecked);
-    } catch (error) {
-      console.error('Error updating item status:', error);
-      // Revert on error
-      setCheckedItems(checkedItems);
-      addNotification({ message: 'שגיאה בעדכון הפריט', type: 'error' });
+      const { shopping_list: latest } = await menuService.getShoppingList(menuId);
+      if (!latest || version !== generation.current || pendingItems(owner, menuId).size) return;
+      setShoppingList(latest);
+      setSyncError(false);
+    } catch { setSyncError(true); }
+  });
+
+  const handleToggleItem = async (itemId: number, atHome = false) => {
+    if (regenerating || readOnly) return;
+    const checked = !checkedItems.has(itemId);
+    try {
+      queueCheck(owner, menuId, itemId, checked, atHome);
+    } catch {
+      // With browser storage disabled, only report success after the server commits.
+      try { await menuService.updateShoppingItemStatus(itemId, checked, atHome); }
+      catch {
+        addNotification({ message: 'השינוי לא נשמר. בדקו את החיבור ואת הגדרות האחסון.', type: 'error' });
+        return;
+      }
     }
+    invalidate();
+    setLastChecked(checked && missingOnly ? itemId : null);
+    setShoppingList(prev => Object.fromEntries(Object.entries(prev).map(([category, items]) =>
+      [category, items.map(item => item.id === itemId ? { ...item, is_checked: checked, at_home: checked && atHome } : item)])));
   };
+
+  useEffect(() => {
+    if (!loading && !loadError && !readOnly) cacheShopping(owner, menuId, menuName, shoppingList);
+  }, [loading, loadError, readOnly, owner, menuId, menuName, shoppingList]);
 
   // Regenerate shopping list — opens the confirmation dialog; the actual
   // work happens in `confirmRegenerate`.
   const handleRegenerate = () => setShowRegenerateConfirm(true);
 
   const confirmRegenerate = async () => {
+    if (offline || readOnly || pendingItems(owner, menuId).size) {
+      setShowRegenerateConfirm(false);
+      return;
+    }
+    invalidate();
+    setLastChecked(null);
+    invalidate();
     setRegenerating(true);
 
     try {
@@ -93,7 +138,7 @@ const ShoppingListDisplay: React.FC<ShoppingListDisplayProps> = ({
 
       if (response.shopping_list) {
         setShoppingList(response.shopping_list);
-        setCheckedItems(new Set());
+        cacheShopping(owner, menuId, menuName, response.shopping_list);
         addNotification({ message: 'רשימת הקניות עודכנה בהצלחה', type: 'success' });
       }
       setShowRegenerateConfirm(false);
@@ -105,72 +150,63 @@ const ShoppingListDisplay: React.FC<ShoppingListDisplayProps> = ({
     }
   };
 
-  // Export list as text
-  const handleExportText = () => {
-    let text = `רשימת קניות - ${menuName || 'תפריט'}\n`;
-    text += '='.repeat(40) + '\n\n';
+  const allItems = Object.values(shoppingList).flat();
+  const totalItems = allItems.length;
+  const atHome = (id: number, saved?: boolean) => pending.get(id)?.atHome ?? saved;
+  const homeCount = allItems.filter(item => checkedItems.has(item.id) && atHome(item.id, item.at_home)).length;
+  const progress = totalItems ? Math.round(checkedItems.size / totalItems * 100) : 0;
+  const complete = totalItems > 0 && checkedItems.size === totalItems;
+  const undo = missingOnly && allItems.find(item => item.id === lastChecked && checkedItems.has(item.id));
+  const visible = Object.entries(shoppingList).map(([category, items]) =>
+    [category, items.filter(item => !missingOnly || !checkedItems.has(item.id))] as const
+  ).filter(([, items]) => items.length).sort(([a], [b]) => a.localeCompare(b, 'he'));
 
-    Object.entries(shoppingList).forEach(([category, items]) => {
-      text += `${category}:\n`;
-      items.forEach((item) => {
-        const checked = checkedItems.has(item.id) ? '☑' : '☐';
-        text += `  ${checked} ${item.ingredient_name} - ${item.quantity}\n`;
-      });
-      text += '\n';
-    });
+  async function handleExportText() {
+    const lines = [`רשימת קניות — ${menuName || 'תפריט'}`];
+    for (const [category, items] of visible) {
+      lines.push('', category);
+      for (const item of items) {
+        lines.push([checkedItems.has(item.id) ? '☑' : '☐', item.ingredient_name, item.quantity,
+          item.notes && `(${item.notes})`].filter(Boolean).join(' '));
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      addNotification({ message: 'הרשימה הועתקה ללוח!', type: 'success' });
+    } catch {
+      addNotification({ message: 'לא ניתן להעתיק. בדקו את הרשאות הדפדפן.', type: 'error' });
+    }
+  }
 
-    // Copy to clipboard
-    navigator.clipboard
-      .writeText(text)
-      .then(() => {
-        addNotification({ message: 'הרשימה הועתקה ללוח!', type: 'success' });
-      })
-      .catch(() => {
-        addNotification({ message: 'שגיאה בהעתקת הרשימה', type: 'error' });
-      });
-  };
+  if (loadError) return <div role="alert" className="p-6 text-center">
+    <p>לא הצלחנו לטעון את הרשימה</p><Button onClick={loadShoppingList}>ניסיון חוזר</Button>
+  </div>;
 
-  // Print list
-  const handlePrint = () => {
-    window.print();
-  };
-
-  // Calculate progress
-  const calculateProgress = () => {
-    const allItems = Object.values(shoppingList).flat();
-    const totalItems = allItems.length;
-    const checkedCount = checkedItems.size;
-
-    return totalItems > 0 ? Math.round((checkedCount / totalItems) * 100) : 0;
-  };
-
-  const progress = calculateProgress();
-  const categoriesCount = Object.keys(shoppingList).length;
-  const totalItems = Object.values(shoppingList).flat().length;
 
   if (loading) {
     return (
-      <div className="flex justify-center items-center min-h-screen">
+      <div className="flex justify-center items-center h-full">
         <Spinner />
       </div>
     );
   }
 
   return (
-    <div className="h-[calc(100dvh-52px)] overflow-y-auto bg-secondary-50">
-      <div className="max-w-4xl mx-auto p-6">
+    <div className={`${styles.printList} h-full overflow-y-auto bg-[#fcfbf8]`}>
+      <div className={`${styles.surface} max-w-4xl mx-auto p-3`}>
         {/* Header */}
-        <div className="bg-white rounded-lg shadow-warm p-6 mb-6">
-        <div className="flex justify-between items-start mb-4">
+        <div className="px-3 pt-3 pb-1 mb-4">
+        <div className="flex flex-wrap gap-2 justify-between items-start mb-4">
           <div>
-            <h1 className="text-3xl font-bold text-gray-800 mb-2">
-              📝 רשימת קניות
+            <h1 className="recipe-heading mb-1">
+              רשימת קניות
             </h1>
             {menuName && (
               <p className="text-gray-600">{menuName}</p>
             )}
           </div>
           <Button
+            className="print:hidden"
             variant="secondary"
             size="sm"
             onClick={() => router.push(`/menus/${menuId}`)}
@@ -179,67 +215,67 @@ const ShoppingListDisplay: React.FC<ShoppingListDisplayProps> = ({
           </Button>
         </div>
 
-        {/* Progress bar */}
-        <div className="mb-4">
-          <div className="flex justify-between text-sm text-gray-600 mb-2">
-            <span>התקדמות</span>
-            <span>
-              {checkedItems.size} מתוך {totalItems} ({progress}%)
+        {syncError && shared && <p role="alert">אין עדכון מהקונים האחרים. ננסה שוב בעוד כמה שניות.</p>}
+        {readOnly && <p>רשימה לצפייה בלבד</p>}
+        {(offline || pending.size > 0) && <aside role="status" className="print:hidden mb-3 rounded-lg bg-amber-50 p-3 text-amber-950">
+          {offline && <p>מצב לא מקוון. השינויים יישלחו כשהחיבור יחזור.</p>}
+          {!!pending.size && <p>שינויים הממתינים לסנכרון · {pending.size}</p>}
+          {blocked && <p>חלק מהסימונים לא נשמרו. ייתכן שהרשימה השתנתה במכשיר אחר.</p>}
+          <button className="underline py-2" onClick={() => void flushShopping(owner, menuId).then(loadShoppingList)}>סנכרון חוזר</button>
+          {blocked && <button className="underline mx-3" onClick={() => {
+            discardBlocked(owner, menuId);
+            void loadShoppingList();
+          }}>ביטול הסימונים שנכשלו וטעינה מחדש</button>}
+        </aside>}
+        {totalItems > 0 && <>
+          <div className="flex flex-wrap justify-between gap-2 text-sm text-primary-900 font-semibold mb-2" role="status">
+            <span key={String(complete)} className={complete ? styles.complete : undefined}>
+              {homeCount ? (checkedItems.size - homeCount) + ' בסל · ' + homeCount + ' בבית · ' + (totalItems - checkedItems.size) + ' חסרים' : complete ? 'כל הפריטים בסל!' : `בסל · ${checkedItems.size} מתוך ${totalItems}`}
             </span>
+            <bdi>{progress}%</bdi>
           </div>
-          <div className="w-full bg-gray-200 rounded-full h-3">
-            <div
-              className="bg-primary-500 h-3 rounded-full transition-all duration-300"
-              style={{ width: `${progress}%` }}
-            />
+          <div role="progressbar" aria-label="פריטים בסל" aria-valuemax={totalItems}
+            aria-valuenow={checkedItems.size} className="w-full bg-primary-100 rounded-full h-2.5">
+            <div className={`${styles.bar} bg-primary-900 h-full rounded-full`} style={{ width: `${progress}%` }} />
           </div>
-        </div>
-
-        {/* Stats */}
-        <div className="flex gap-4 text-sm text-gray-600 mb-4">
-          <div>📦 {categoriesCount} קטגוריות</div>
-          <div>🛒 {totalItems} פריטים</div>
-          <div>✅ {checkedItems.size} בוצעו</div>
-        </div>
-
-        {/* Actions */}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleRegenerate}
-            disabled={regenerating}
-          >
-            {regenerating ? (
-              <>
-                <Spinner size="sm" />
-                <span className="mr-2">מייצר...</span>
-              </>
-            ) : (
-              '🔄 ייצר מחדש'
-            )}
-          </Button>
-          <Button variant="secondary" size="sm" onClick={handleExportText}>
-            📋 העתק כטקסט
-          </Button>
-          <Button variant="secondary" size="sm" onClick={handlePrint}>
-            🖨️ הדפס
-          </Button>
-        </div>
+          <label className="flex items-center gap-2 min-h-11 cursor-pointer mt-2 print:hidden">
+            <input type="checkbox" className="size-5 accent-primary-900" checked={missingOnly}
+              onChange={e => { setMissingOnly(e.target.checked); setLastChecked(null); }} />
+            רק מה שחסר ({totalItems - checkedItems.size})
+          </label>
+          {!readOnly && <ShoppingLink menuId={menuId} shared={shared} disabled={offline || regenerating}
+            onChange={value => { invalidate(); setShared(value); setSyncError(false); }} />}
+          <details className="print:hidden">
+            <summary className="cursor-pointer min-h-11 py-2 text-primary-900">העתקה, הדפסה ורענון</summary>
+            <div className={`${styles.arrive} flex flex-wrap gap-2`}>
+              <Button variant="secondary" size="sm" disabled={!visible.length} onClick={handleExportText}>
+                {missingOnly ? 'העתקת החסרים' : 'העתקת הרשימה'}
+              </Button>
+              <Button variant="secondary" size="sm" disabled={!visible.length} onClick={() => window.print()}>הדפסה</Button>
+              {!readOnly && <Button variant="secondary" size="sm" onClick={handleRegenerate}
+                disabled={offline || regenerating || pending.size > 0}>
+                {regenerating ? 'מעדכנים…' : 'יצירה מחדש'}
+              </Button>}
+            </div>
+          </details>
+        </>}
       </div>
-
+      {undo && <div className="print:hidden flex items-center justify-between gap-3 mb-3 rounded-xl bg-primary-100 text-primary-900 px-4">
+        <span role="status">{undo.ingredient_name} · {atHome(undo.id, undo.at_home) ? 'יש בבית' : 'נוסף לסל'}</span>
+        <button className="shrink-0 underline min-h-11" onClick={() => handleToggleItem(undo.id)}>ביטול סימון</button>
+      </div>}
       {/* Shopping list by category */}
       {totalItems > 0 ? (
         <div className="space-y-6">
-          {Object.entries(shoppingList)
-            .sort(([a], [b]) => a.localeCompare(b, 'he'))
+          {!visible.length && <Button variant="secondary" className="w-full" onClick={() => setMissingOnly(false)}>הצגת הרשימה המלאה</Button>}
+          {visible
             .map(([category, items]) => (
               <div
                 key={category}
-                className="bg-white rounded-lg shadow-md p-6"
+                className="bg-white rounded-xl shadow-[0_3px_16px_#243a3409] p-4 sm:p-6"
               >
-                <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-                  <span className="text-2xl">{getCategoryIcon(category)}</span>
+                <h2 className="text-lg font-medium text-[#285b50] mb-2 flex items-center gap-2">
+                  <span aria-hidden="true" className="text-xl">{getCategoryIcon(category)}</span>
                   {category}
                   <span className="text-sm font-normal text-gray-500">
                     ({items.length})
@@ -248,41 +284,29 @@ const ShoppingListDisplay: React.FC<ShoppingListDisplayProps> = ({
 
                 <div className="space-y-2">
                   {items.map((item) => (
-                    <label
-                      key={item.id}
-                      className={`flex items-start gap-3 p-3 rounded-lg cursor-pointer transition-colors
-                        ${
-                          checkedItems.has(item.id)
-                            ? 'bg-green-50'
-                            : 'bg-gray-50 hover:bg-gray-100'
-                        }`}
-                    >
+                    <div key={item.id} className={styles.cartItem}>
+                      <label className="flex flex-1 gap-3 min-h-11 min-w-0 items-center cursor-pointer">
                       <input
                         type="checkbox"
+                        disabled={regenerating || readOnly}
                         checked={checkedItems.has(item.id)}
                         onChange={() => handleToggleItem(item.id)}
-                        className="mt-1 w-5 h-5 text-primary-500 rounded focus:ring-2 focus:ring-primary-100"
+                        className="shrink-0 size-5 accent-primary-900"
                       />
-                      <div className="flex-1">
-                        <div
-                          className={`font-medium ${
-                            checkedItems.has(item.id)
-                              ? 'line-through text-gray-500'
-                              : 'text-gray-800'
-                          }`}
-                        >
-                          {item.ingredient_name}
-                        </div>
-                        <div className="text-sm text-gray-600">
-                          {item.quantity}
-                        </div>
-                        {item.notes && (
-                          <div className="text-xs text-gray-500 mt-1">
-                            💡 {item.notes}
-                          </div>
-                        )}
-                      </div>
-                    </label>
+                      <span className="flex-1 min-w-0">
+                        <span className={`${styles.itemName} font-medium text-secondary-800`}>{item.ingredient_name}</span>
+                        {item.notes && <span className="text-sm block text-secondary-700">{item.notes}</span>}
+                      </span>
+                      {item.quantity && <span className="max-w-[45%] text-sm text-primary-900 font-semibold">{item.quantity}</span>}
+                      </label>
+                      {!readOnly && (!checkedItems.has(item.id) || atHome(item.id, item.at_home)) && (
+                        <button type="button" className="print:hidden text-sm px-2 min-h-11 text-primary-900 rounded-lg hover:bg-primary-50"
+                          disabled={regenerating} aria-pressed={Boolean(atHome(item.id, item.at_home))}
+                          aria-label={'יש בבית · ' + item.ingredient_name} onClick={() => handleToggleItem(item.id, !checkedItems.has(item.id))}>
+                          {atHome(item.id, item.at_home) ? '✓ יש בבית' : 'יש בבית'}
+                        </button>
+                      )}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -297,23 +321,16 @@ const ShoppingListDisplay: React.FC<ShoppingListDisplayProps> = ({
           <p className="text-gray-600 mb-4">
             לא נמצאו פריטים לקנייה
           </p>
-          <Button onClick={handleRegenerate} disabled={regenerating}>
+          {!readOnly && <Button onClick={handleRegenerate} disabled={offline || regenerating || pending.size > 0}>
             {regenerating ? 'מייצר...' : 'ייצר רשימה'}
-          </Button>
+          </Button>}
         </div>
       )}
-
-      {/* Footer note for future Google Keep integration */}
-      <div className="mt-6 p-4 bg-primary-50 rounded-lg border border-primary-200">
-        <p className="text-sm text-primary-700">
-          💡 <strong>בקרוב:</strong> סנכרון אוטומטי עם Google Keep!
-        </p>
-      </div>
 
       <ConfirmDialog
         isOpen={showRegenerateConfirm}
         title="יצירת רשימה מחדש"
-        message="האם לייצר מחדש את רשימת הקניות? הסימונים הקיימים יאבדו."
+        message="האם לייצר מחדש את רשימת הקניות? סימונים יישמרו בפריטים שלא השתנו."
         confirmLabel="ייצר מחדש"
         isLoading={regenerating}
         onConfirm={confirmRegenerate}

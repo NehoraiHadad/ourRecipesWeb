@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useCompactCooking, progressLabel } from '@/hooks/useCompactCooking';
 import { assetBytes, type ActiveRecipe, type Progress } from '@/lib/voice/compactEngine';
 import { narratedSteps } from '@/lib/voice/stepGuidance';
 import { recipeVoiceCommand } from '@/lib/recipes/voiceCommands';
 import { Button } from '@/components/ui/Button';
-import { useRecipeVoice } from '@/hooks/useRecipeVoice';
+import { useRecipeVoice, type StepNavigation } from '@/hooks/useRecipeVoice';
 
 import RecipeNarrationSettings from './RecipeNarrationSettings';
 import { LiveMicrophone } from '@/lib/voice/liveMicrophone';
@@ -15,7 +15,7 @@ import { noaAssets, noaBytes, supportsNoa } from '@/lib/voice/localNarrator';
 import { prepareVoiceAssets } from '@/lib/voice/voiceAssets';
 import LocalRecipeMicrophone from './LocalRecipeMicrophone';
 
-export default function RecipeVoiceGuide({ steps, recipe, ingredients }: { steps: string[]; recipe: ActiveRecipe; ingredients: string[] }) {
+export default function RecipeVoiceGuide({ steps, recipe, ingredients, navigation }: { navigation: StepNavigation; steps: string[]; recipe: ActiveRecipe; ingredients: string[] }) {
   const cooking = useCompactCooking(recipe);
   const [text, setText] = useState('');
   const interrupt = useRef<(() => void) | null>(null);
@@ -50,7 +50,19 @@ export default function RecipeVoiceGuide({ steps, recipe, ingredients }: { steps
     }
     setQueue(turns => [...turns, { text: heard, step, speak }]);
     return true;
-  }, interrupt, conversation);
+  }, interrupt, conversation, navigation);
+  const handleTurn = useCallback((turn: SpokenTurn) => {
+    const response = turn.text.trim().replace(/[.!?]+$/g, '');
+    if (cooking.proposal && /^(?:כן|אישור|לאשר|נכון|מאשר|מאשרת|כן תאשר)$/.test(response)) {
+      const reply = cooking.confirm(turn.step, voice.focus);
+      if (reply) turn.speak(reply);
+    } else if (cooking.proposal && /^(?:לא|ביטול|בטל|לבטל|לא נכון)$/.test(response)) {
+      cooking.dismiss(); turn.speak('העדכון בוטל.');
+    } else {
+      void cooking.submit(turn.text, turn.step, turn.speak, voice.focus);
+    }
+  }, [cooking, voice.focus]);
+
   useEffect(() => {
     if ((!voice.microphoneOn && !session.current) || cooking.stage === 'idle') {
       if (queue.length) setQueue([]);
@@ -61,19 +73,7 @@ export default function RecipeVoiceGuide({ steps, recipe, ingredients }: { steps
     setQueue(rest);
     setText(turn.text);
     handleTurn({...turn, step:voice.stepIndex});
-  }, [queue, voice, cooking]);
-
-  function handleTurn(turn: SpokenTurn) {
-    const response = turn.text.trim().replace(/[.!?]+$/g, '');
-    if (cooking.proposal && /^(?:כן|אישור|לאשר|נכון|מאשר|מאשרת|כן תאשר)$/.test(response)) {
-      const reply = cooking.confirm(turn.step, voice.focus);
-      if (reply) turn.speak(reply);
-    } else if (cooking.proposal && /^(?:לא|ביטול|בטל|לבטל|לא נכון)$/.test(response)) {
-      cooking.dismiss(); turn.speak('העדכון בוטל.');
-    } else {
-      void cooking.submit(turn.text, turn.step, turn.speak, voice.focus);
-    }
-  }
+  }, [queue, voice, cooking, handleTurn]);
 
   const events = useRef({ final: (_turn: Transcript) => {}, failed: (_message: string) => {}, read: () => {} });
   events.current = {
@@ -168,14 +168,14 @@ export default function RecipeVoiceGuide({ steps, recipe, ingredients }: { steps
     <section aria-label="ליווי קולי למתכון" className="my-3 rounded-lg border border-secondary-100 bg-secondary-50/50 p-3 space-y-3" dir="rtl">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-medium text-secondary-700">ליווי קולי לבישול</h4>
-        <span className="text-sm text-secondary-600">שלב {voice.stepIndex + 1} מתוך {steps.length}</span>
+        <span className="text-sm text-secondary-700">שלב נוכחי <bdi dir="ltr">{voice.stepIndex + 1}/{steps.length}</bdi></span>
       </div>
       {available && <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant={phase === 'off' ? 'primary' : 'secondary'} disabled={phase === 'off' && (cooking.stage === 'loading' || cooking.stage === 'thinking')}
           onClick={phase === 'off' ? startConversation : voice.stop}>
           {phase === 'off' ? 'התחלת ליווי קולי' : phase === 'setup' ? 'ביטול הפעלת הליווי' : 'עצירת הליווי הקולי'}
         </Button>
-        {phase === 'off' && <span className="text-xs text-secondary-600">בהפעלה הראשונה יורדו למכשיר קבצים חסרים, עד {Math.ceil((assetBytes+asrBytes+(voice.systemVoice ? 0 : noaBytes))/1e6)} מ״ב.</span>}
+        {phase === 'off' && <span className="text-xs text-secondary-700">בהפעלה הראשונה יורדו למכשיר קבצים חסרים, עד {Math.ceil((assetBytes+asrBytes+(voice.systemVoice ? 0 : noaBytes))/1e6)} מ״ב.</span>}
       </div>}
       {phase === 'setup' && <div role="status">{download.label}
         {download.total > 0 && <progress className="block w-full" aria-label={download.label}
@@ -244,7 +244,7 @@ export default function RecipeVoiceGuide({ steps, recipe, ingredients }: { steps
         </Button>
         {text && <p className="text-sm">התמלול מוכן. הפעילו את עוזר המתכון כדי לבדוק ולשלוח אותו.</p>}
         {cooking.stage === 'loading' ? <progress className="block w-full" max={assetBytes} value={cooking.bytes} aria-label="טעינת מנוע הבישול" />
-          : <p className="text-xs text-secondary-600">בהפעלה הראשונה יישמרו במכשיר כ־90 מ״ב לשאלות ולעדכוני בישול.</p>}
+          : <p className="text-xs text-secondary-700">בהפעלה הראשונה יישמרו במכשיר כ־90 מ״ב לשאלות ולעדכוני בישול.</p>}
       </div>}
       {cooking.error && <p role="alert" className="text-red-700">{cooking.error}</p>}
       {phase === 'off' && <>
@@ -255,7 +255,7 @@ export default function RecipeVoiceGuide({ steps, recipe, ingredients }: { steps
           <Button variant={voice.microphoneOn ? 'primary' : 'secondary'} size="sm" aria-pressed={voice.microphoneOn} onClick={toggleConversation}>
             {voice.microphoneOn ? 'כבה מיקרופון' : 'הפעל זיהוי דיבור שעשוי לשלוח שמע לשירות הדפדפן'}
           </Button>
-          <p className="text-xs text-secondary-600">
+          <p className="text-xs text-secondary-700">
             אחרי הפעלת המיקרופון, אפשר לומר: „שמתי קמח, מה עכשיו?”, „חזור על השלב”, „השלב הקודם” או „עצור”.
             כשנדרש אישור אפשר לענות „כן” או „לא”. ההאזנה פועלת כשהמסך פתוח, בין ההקראות.
             זיהוי הדיבור עשוי להשתמש בשירות של הדפדפן ולדרוש חיבור לאינטרנט.
@@ -265,7 +265,7 @@ export default function RecipeVoiceGuide({ steps, recipe, ingredients }: { steps
       <RecipeNarrationSettings system={voice.systemVoice} installed={voice.installed} usingNoa={voice.usingNoa}
         setInstalled={voice.setInstalled} choose={voice.chooseVoice} />
       </>}
-      <div role="status" className="text-sm text-secondary-600">
+      <div role="status" className="text-sm text-secondary-700">
         {voice.status || (voice.listening ? 'מקשיב לפקודה…' : voice.speaking ? 'מקריא את השלב…' : voice.microphoneOn ? 'המיקרופון פעיל; ממתין לסיום ההקראה…' : '')}
       </div>
       {voice.transcript && <p className="text-xs text-secondary-500">נשמע: {voice.transcript}</p>}

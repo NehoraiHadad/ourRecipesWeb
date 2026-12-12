@@ -50,7 +50,9 @@ class ReconcileResponse(BaseModel):
     photos_repaired: int
     photos_deferred: int
     failed: int
-    outcomes: List[MessageOutcome] = []
+    # Telegram edits after the last sync require review, not an automatic overwrite.
+    possible_edit_ids: List[int] = Field(default_factory=list)
+    outcomes: List[MessageOutcome] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):

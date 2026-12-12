@@ -15,12 +15,12 @@ import type { MenuPlan, MenuPreferences } from './types';
 
 export async function generateMenuPreview(preferences: MenuPreferences): Promise<MenuPlan> {
   logger.info(
-    { name: preferences.name, mealTypes: preferences.meal_types, servings: preferences.servings },
+    { meals: preferences.meal_types.length, servings: preferences.servings },
     'Menu agent starting'
   );
 
-  const { conclusion, iterations } = await runMenuAgent(preferences);
-  const plan = await finalizeMenuPlan(preferences, conclusion);
+  const { candidates, reviewed, conclusion, iterations } = await runMenuAgent(preferences);
+  const plan = await finalizeMenuPlan(preferences, conclusion, candidates, reviewed);
 
   logger.info(
     {

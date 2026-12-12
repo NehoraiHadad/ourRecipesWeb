@@ -8,6 +8,8 @@ import { BulkAction } from '@/types/management';
 
 interface RecipeToolbarProps {
   selectedCount: number;
+  reviewCount: number;
+  hasRows: boolean;
   onBulkAction: (action: BulkAction, data?: any) => Promise<void>;
   viewMode: ViewMode;
   onViewModeChange: (mode: ViewMode) => void;
@@ -17,7 +19,7 @@ interface RecipeToolbarProps {
 }
 
 const RecipeToolbar: React.FC<RecipeToolbarProps> = ({
-  selectedCount,
+  selectedCount, reviewCount, hasRows,
   onBulkAction,
   viewMode,
   onViewModeChange,
@@ -51,9 +53,9 @@ const RecipeToolbar: React.FC<RecipeToolbarProps> = ({
             <select 
               className="text-sm border border-secondary-200 rounded-md px-3 py-1.5 bg-white 
                        hover:bg-secondary-50 text-secondary-700
-                       transition-colors cursor-pointer focus:ring-2 focus:ring-primary-100 focus:border-primary-400
+                       transition-colors cursor-pointer focus:ring-2 focus:ring-primary-900 focus:border-primary-400
                        min-w-[120px] text-right"
-              onChange={handleSort}
+              aria-label="מיון מתכונים" onChange={handleSort}
             >
               <option value="date_desc">חדש לישן</option>
               <option value="date_asc">ישן לחדש</option>
@@ -65,13 +67,14 @@ const RecipeToolbar: React.FC<RecipeToolbarProps> = ({
             <select 
               className="text-sm border border-secondary-200 rounded-md px-3 py-1.5 bg-white 
                        hover:bg-secondary-50 text-secondary-700
-                       transition-colors cursor-pointer focus:ring-2 focus:ring-primary-100 focus:border-primary-400
+                       transition-colors cursor-pointer focus:ring-2 focus:ring-primary-900 focus:border-primary-400
                        min-w-[120px] text-right"
-              onChange={handleFilter}
+              aria-label="סינון מתכונים" onChange={handleFilter}
             >
               <option value="all">הכל</option>
-              <option value="parsed">מפורסר</option>
-              <option value="not_parsed">לא מפורסר</option>
+              <option value="review">לבדיקה ({reviewCount})</option>
+              <option value="parsed">מובנה</option>
+              <option value="not_parsed">טקסט חופשי</option>
               <option value="with_errors">עם שגיאות</option>
               <option value="no_errors">ללא שגיאות</option>
             </select>
@@ -86,7 +89,7 @@ const RecipeToolbar: React.FC<RecipeToolbarProps> = ({
           {selectedCount > 0 ? (
             <>
               <div className="flex items-center gap-2 px-3 py-1 rounded-md">
-                <span className="w-6 h-6 flex items-center justify-center bg-primary-500 text-white text-xs font-medium rounded-full">
+                <span className="w-6 h-6 flex items-center justify-center bg-primary-900 text-white text-xs font-medium rounded-full">
                   {selectedCount}
                 </span>
               </div>
@@ -100,7 +103,7 @@ const RecipeToolbar: React.FC<RecipeToolbarProps> = ({
                     className="flex items-center gap-1.5 py-1 px-2.5 text-xs"
                   >
                     <ParseIcon />
-                    <span className="whitespace-nowrap">פרסר</span>
+                    <span className="whitespace-nowrap">עיבוד</span>
                   </Button>
                 </div>
               )}
@@ -112,7 +115,7 @@ const RecipeToolbar: React.FC<RecipeToolbarProps> = ({
               )}
             </>
           ) : (
-            <div className="text-sm text-secondary-500">בחר מתכונים כדי לבצע פעולות</div>
+            hasRows && <div className="text-sm text-secondary-700">בחרו מתכונים כדי לבצע פעולות</div>
           )}
         </div>
       </div>

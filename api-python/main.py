@@ -27,6 +27,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from config import logger, settings
 from models import HealthResponse, MessageOutcome, ReconcileRequest, ReconcileResponse
 from next_client import NextInternalClient
+from reconcile_edits import is_newer_edit
 from telegram_client import resolve_channel, telegram_client
 
 app = FastAPI(
@@ -261,8 +262,11 @@ async def reconcile(
 
             missing = []
             missing_photos = []
+            possible_edits = []
             for message, text in page.messages:
                 recipe = known.get(message.id)
+                if recipe and is_newer_edit(getattr(message, "edit_date", None), recipe.get("last_sync")):
+                    possible_edits.append(message.id)
                 if recipe is None:
                     missing.append((message, text))
                 elif (
@@ -293,6 +297,7 @@ async def reconcile(
 
     logger.info(
         "reconcile_finished",
+        possible_edits=len(possible_edits),
         checked=len(page.messages),
         missing=len(missing),
         ingested=ingested,
@@ -311,6 +316,7 @@ async def reconcile(
         photos_repaired=photos_repaired,
         photos_deferred=photos_deferred,
         failed=failed,
+        possible_edit_ids=possible_edits,
         outcomes=outcomes,
     )
 

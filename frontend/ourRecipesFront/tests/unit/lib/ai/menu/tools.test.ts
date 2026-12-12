@@ -95,6 +95,13 @@ describe('searchRecipes', () => {
     expect(results.map((r) => r.id)).toEqual([2]);
   });
 
+  it('does not treat a missing cooking time as zero under a hard time limit', async () => {
+    prismaMock.recipe.findMany.mockResolvedValue([
+      recipeRow({ cooking_time: null }), recipeRow({ id: 2, cooking_time: 0 })
+    ] as never);
+    expect((await searchRecipes({ max_total_time: 30 })).map(r => r.id)).toEqual([2]);
+  });
+
   it('returns compact stubs, never instructions or ingredients', async () => {
     prismaMock.recipe.findMany.mockResolvedValue([recipeRow()] as never);
 
@@ -150,6 +157,8 @@ describe('getRecipesDetails', () => {
 
     expect(details.ingredients).toEqual(['עוף', 'לימון']);
     expect(details.instructions_preview).toHaveLength(200);
+    expect(details).not.toHaveProperty('instructions');
+    expect(details).not.toHaveProperty('ingredients_list');
   });
 });
 

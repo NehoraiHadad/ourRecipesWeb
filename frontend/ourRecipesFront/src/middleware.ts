@@ -30,6 +30,8 @@ const PUBLIC_PATHS = new Set([
   '/api/webhooks/telegram',
   // Authenticated by the `MCP_SHARED_KEY` bearer check inside the handler.
   '/api/mcp',
+  // Only accepts a dedicated revocable X-Shopping-Key.
+  '/api/shopping-list/collaborate',
   '/api/ping',
   '/api/push/config'
 ]);
@@ -41,7 +43,7 @@ const PUBLIC_PREFIXES = ['/api/internal/', '/api/cron/'];
  * Public GET reads, matching the Flask routes that had no `@jwt_required()`:
  * a single recipe by telegram id, and a menu opened through its share token.
  */
-const PUBLIC_GET_PATTERNS = [/^\/api\/recipes\/\d+$/, /^\/api\/menus\/shared\/[^/]+$/];
+const PUBLIC_GET_PATTERNS = [/^\/api\/recipes\/shared\/-?\d+$/, /^\/api\/recipes\/\d+$/, /^\/api\/menus\/shared\/[^/]+$/];
 
 function isPublic(pathname: string, method: string): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;

@@ -78,6 +78,7 @@ export async function GET(request: NextRequest): Promise<Response> {
         image_url: true,
         source_photo_url: true,
         status: true,
+        last_sync: true,
         updated_at: true
       }
     });
@@ -88,6 +89,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       status: recipe.status,
       has_image: Boolean(recipe.image_url),
       has_source_photo: Boolean(recipe.source_photo_url),
+      last_sync: recipe.last_sync?.toISOString() ?? null,
       updated_at: recipe.updated_at ? recipe.updated_at.toISOString() : null
     }));
 

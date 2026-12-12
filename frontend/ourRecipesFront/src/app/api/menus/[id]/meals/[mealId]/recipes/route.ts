@@ -61,23 +61,23 @@ export async function POST(
       courseOrder = (max._max.course_order ?? 0) + 1;
     }
 
-    const mealRecipe = await prisma.mealRecipe.create({
-      data: {
-        menu_meal_id: mealId,
-        recipe_id: body.recipe_id,
-        course_type: body.course_type,
-        course_order: courseOrder,
-        servings: menu.total_servings,
-        notes: body.notes
-      },
-      include: {
-        recipe: { select: recipeSummarySelect }
-      }
-    });
-
-    // Regenerate shopping list (Flask's `generate_shopping_list` clears existing items first).
-    await prisma.shoppingListItem.deleteMany({ where: { menu_id: menuId } });
-    const shoppingList = await generateShoppingList(menuId);
+    const { mealRecipe, shoppingList } = await prisma.$transaction(async tx => {
+      const mealRecipe = await tx.mealRecipe.create({
+        data: {
+          menu_meal_id: mealId,
+          recipe_id: recipe.id,
+          course_type: body.course_type,
+          course_order: courseOrder,
+          servings: menu.total_servings,
+          notes: body.notes
+        },
+        include: {
+          recipe: { select: recipeSummarySelect }
+        }
+      });
+      const shoppingList = await generateShoppingList(menuId, tx);
+      return { mealRecipe, shoppingList };
+    }, { isolationLevel: 'Serializable' });
 
     logger.info({ menuId, mealId, recipeId: body.recipe_id }, 'Recipe added to meal');
 

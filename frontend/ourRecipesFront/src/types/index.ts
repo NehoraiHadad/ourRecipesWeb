@@ -71,6 +71,7 @@ export interface MenuMeal {
 }
 
 export interface Menu {
+  shopping_shared?: boolean;
   id: number;
   user_id: string;
   name: string;
@@ -97,6 +98,7 @@ export interface MenuGenerationRequest {
 }
 
 export interface ShoppingListItem {
+  at_home?: boolean;
   id: number;
   menu_id: number;
   ingredient_name: string;

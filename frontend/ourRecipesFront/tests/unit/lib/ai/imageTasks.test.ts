@@ -40,8 +40,8 @@ describe('generateRecipeImage', () => {
       'gpt-image-2-text-to-image',
       expect.objectContaining({ prompt: expect.stringContaining('עוגת שוקולד'), resolution: '1K', aspectRatio: '3:2' })
     );
-    expect(pollTaskResultMock).toHaveBeenCalledWith('T1');
-    expect(storeGeneratedImageMock).toHaveBeenCalledWith('https://kie.ai/result.jpg', 'image-T1');
+    expect(pollTaskResultMock).toHaveBeenCalledWith('T1', { timeoutMs: expect.any(Number) });
+    expect(storeGeneratedImageMock).toHaveBeenCalledWith('https://kie.ai/result.jpg', 'image-T1', expect.any(Number));
   });
 
   it('never falls back to a generic "dish" placeholder — uses the first 100 chars when no title is found', async () => {

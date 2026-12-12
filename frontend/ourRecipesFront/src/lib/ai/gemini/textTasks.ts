@@ -18,6 +18,7 @@
  * `parseRecipeMessage` fully parsed.
  */
 import { ThinkingLevel, type Schema } from '@google/genai';
+import { BadGatewayError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 import { OPTIMIZED_STEPS_SCHEMA } from '@/lib/recipes/optimizedSteps';
 import { parseRecipeJson, recipeJsonToChannelText, RECIPE_JSON_SCHEMA } from '@/lib/recipes/recipeJson';
@@ -25,19 +26,13 @@ import { kieChatText, kieGeminiJson, toStrictJsonSchema } from '@/lib/ai/kie';
 import { getModelFor, GEMINI_TEXT_FALLBACK_MODEL, type AiTask } from '@/lib/ai/models';
 import { generateJson } from './generate';
 import {
+  KITCHEN_INSTRUCTIONS,
   buildSuggestionPrompt,
   buildReformatPrompt,
   buildRefinePrompt,
   buildOptimizeStepsPrompt,
   type RecipeSuggestionParams
 } from './prompts';
-
-/**
- * The codex surface has a baked-in "Codex coding agent" system prompt;
- * `instructions` overrides it. The schema carries the shape, so one generic
- * kitchen persona serves every task.
- */
-const KIE_CHAT_INSTRUCTIONS = 'אתה עוזר מטבח מומחה. השב בעברית, על פי הסכמה הנדרשת בלבד.';
 
 /**
  * Resolves the task's provider and generates schema-constrained JSON. Schemas
@@ -58,7 +53,7 @@ async function generateTaskJson(task: AiTask, prompt: string, schema: Schema): P
       }
       return await kieChatText({
         model: assignment.model,
-        instructions: KIE_CHAT_INSTRUCTIONS,
+        instructions: KITCHEN_INSTRUCTIONS,
         input: prompt,
         schema: toStrictJsonSchema(schema)
       });
@@ -83,22 +78,26 @@ async function generateTaskJson(task: AiTask, prompt: string, schema: Schema): P
  * already surface task errors as a 500, and a recipe without ingredients is
  * a failed generation, not a result.
  */
-async function generateRecipeText(task: AiTask, prompt: string): Promise<string> {
+async function generateRecipeText(task: AiTask, prompt: string, quickPrep = false): Promise<string> {
   const json = await generateTaskJson(task, prompt, RECIPE_JSON_SCHEMA);
 
   const recipe = parseRecipeJson(json);
-  if (!recipe) {
+  if (!recipe || !recipe.categories.length || !recipe.preparationTime || !recipe.difficulty ||
+      !/[א-ת]/.test(recipe.instructions.join(' '))) {
     logger.error({ task, jsonLength: json.length }, 'Recipe task returned invalid recipe JSON');
     throw new Error(`AI returned an invalid recipe for task "${task}"`);
   }
 
+  if (quickPrep && recipe.preparationTime > 30) {
+    throw BadGatewayError('ההצעה חורגת מ־30 דקות. נסו לבקש מנה פשוטה יותר.');
+  }
   return recipeJsonToChannelText(recipe);
 }
 
 export async function generateRecipeSuggestion(params: RecipeSuggestionParams): Promise<string> {
-  logger.debug(params, 'Generating recipe suggestion');
+  logger.debug('Generating recipe suggestion');
 
-  const text = await generateRecipeText('suggest', buildSuggestionPrompt(params));
+  const text = await generateRecipeText('suggest', buildSuggestionPrompt(params), params.quickPrep);
 
   logger.info('Recipe suggestion generated');
   return text;
@@ -114,7 +113,7 @@ export async function reformatRecipe(text: string): Promise<string> {
 }
 
 export async function refineRecipe(recipeText: string, refinementRequest: string): Promise<string> {
-  logger.debug({ refinementRequest }, 'Refining recipe');
+  logger.debug({ requestLength: refinementRequest.length }, 'Refining recipe');
 
   const result = await generateRecipeText('refine', buildRefinePrompt(recipeText, refinementRequest));
 

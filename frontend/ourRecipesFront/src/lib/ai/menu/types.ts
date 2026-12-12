@@ -11,6 +11,7 @@
 /** What the user asked for. Mirrors the generate-preview request body. */
 export interface MenuPreferences {
   name: string;
+  description?: string;
   event_type?: string;
   servings: number;
   dietary_type?: string;

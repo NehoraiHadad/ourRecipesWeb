@@ -1,3 +1,4 @@
+import { activateOfflineAccount } from './offlineRecipes';
 import { apiService } from './apiService';
 import type { ApiResponse } from '../types/api';
 import type { AuthResponse, ValidateResponse } from '../types/auth';
@@ -91,6 +92,7 @@ export class AuthService {
   // Logout
   async logout(): Promise<ApiResponse<void>> {
     const response = await apiService.post<ApiResponse<void>>(`${AuthService.BASE_PATH}/logout`);
+    activateOfflineAccount(null);
     // Clear all auth tokens
     localStorage.removeItem(AuthService.AUTH_TOKEN_KEY);
     localStorage.removeItem(AuthService.GUEST_TOKEN_KEY);

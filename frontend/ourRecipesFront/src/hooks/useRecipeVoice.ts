@@ -1,5 +1,6 @@
 'use client';
 
+import { instructionText } from '@/lib/recipes/instructionText';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { LocalNarrator } from '@/lib/voice/localNarrator';
 import { recipeVoiceCommand } from '@/lib/recipes/voiceCommands';
@@ -20,8 +21,11 @@ type VoiceWindow = Window & {
   webkitSpeechRecognition?: new () => Recognition;
 };
 
+export interface StepNavigation { step: number; onStep: (index: number) => void }
+
 export function useRecipeVoice(steps: string[], onUtterance?: (text: string, step: number, speak: (text: string) => void) => boolean, interrupt?: MutableRefObject<(() => void) | null>,
-  conversation?: MutableRefObject<{ stop(): void; mute(value: boolean): void } | null>) {
+  conversation?: MutableRefObject<{ stop(): void; mute(value: boolean): void } | null>,
+  navigation?: StepNavigation) {
   const [systemVoice, setSystemVoice] = useState(false);
   const [installed, setInstalled] = useState(false);
   const [preferNoa, setPreferNoa] = useState(false);
@@ -29,8 +33,16 @@ export function useRecipeVoice(steps: string[], onUtterance?: (text: string, ste
   const narrator = useRef<LocalNarrator | null>(null);
   const generation = useRef(0);
   const [canListen, setCanListen] = useState(false);
-  const [stepIndex, setStepIndex] = useState(0);
-  const indexRef = useRef(0);
+  const [localStep, setLocalStep] = useState(0);
+  const stepIndex = navigation?.step ?? localStep;
+  const indexRef = useRef(stepIndex);
+  const onStep = useRef(navigation?.onStep);
+  onStep.current = navigation?.onStep;
+  const focus = useCallback((step: number) => {
+    indexRef.current = step;
+    if (onStep.current) onStep.current(step);
+    else setLocalStep(step);
+  }, []);
   const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
   const [microphoneOn, setMicrophoneOn] = useState(false);
@@ -45,6 +57,20 @@ export function useRecipeVoice(steps: string[], onUtterance?: (text: string, ste
   const restartRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commandRef = useRef<(text: string, local?: boolean) => void>(() => {});
   const startRef = useRef<() => void>(() => {});
+
+  // A tap in the visual guide must not leave the narrator reading a previous step.
+  // Voice commands update the ref first, so their own narration is not interrupted.
+  useEffect(() => {
+    if (stepIndex === indexRef.current) return;
+    indexRef.current = stepIndex;
+    if (!speechRef.current) return;
+    speechRef.current = null;
+    narrator.current?.stop();
+    window.speechSynthesis?.cancel();
+    setSpeaking(false);
+    conversation?.current?.mute(false);
+    startRef.current();
+  }, [conversation, stepIndex]);
 
   const stopBrowser = useCallback(() => {
     generation.current++;
@@ -112,13 +138,12 @@ export function useRecipeVoice(steps: string[], onUtterance?: (text: string, ste
     const currentSteps = stepsRef.current;
     const bounded = Math.max(0, Math.min(index, currentSteps.length - 1));
     if (!currentSteps[bounded]) return;
-    indexRef.current = bounded;
-    setStepIndex(bounded);
+    focus(bounded);
     setStatus('');
     // Strip a written list prefix because we already announce the step number.
-    const text = currentSteps[bounded].replace(/^\s*(?:\d+[.)\-:]|[-*•])\s*/, '');
+    const text = instructionText(currentSteps[bounded]);
     speak(`שלב ${bounded + 1} מתוך ${currentSteps.length}. ${text}`);
-  }, [speak]);
+  }, [focus, speak]);
 
   const next = useCallback(() => {
     if (indexRef.current >= stepsRef.current.length - 1) {
@@ -241,5 +266,5 @@ export function useRecipeVoice(steps: string[], onUtterance?: (text: string, ste
   return { acceptTranscript, primeNoa, startLocalMic, systemVoice, installed, setInstalled, usingNoa, chooseVoice, canSpeak: systemVoice || installed, canListen, stepIndex, speaking, listening, microphoneOn, status, transcript, interim,
     read: () => readStep(indexRef.current), next, previous: () => readStep(indexRef.current - 1),
     restart: () => readStep(0), stop, speak, toggleMicrophone,
-    focus: (step: number) => { indexRef.current = step; setStepIndex(step); } };
+    focus };
 }

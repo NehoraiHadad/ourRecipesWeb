@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   description: 'איך לחבר את Claude, ChatGPT וסוכני AI אחרים לספר המתכונים המשפחתי'
 };
 
-const MCP_URL = 'https://recipes.nehoraihadad.com/api/mcp';
+const MCP_URL = new URL('/api/mcp', process.env.NEXT_PUBLIC_SITE_URL || 'https://recipes.nehoraihadad.com').href;
 const KEY_PLACEHOLDER = '<המפתח>';
 
 const CLAUDE_CODE_CMD = `claude mcp add --transport http our-recipes ${MCP_URL} --header "Authorization: Bearer ${KEY_PLACEHOLDER}"`;
@@ -34,28 +34,29 @@ export default function AiAccessPage() {
   return (
     // The root body is overflow-hidden; pages own their scroll area
     // (52px = header height, same as the menus page).
-    <div className="h-[calc(100dvh-52px)] overflow-y-auto">
-      <Container className="py-8 max-w-3xl">
+    <div className="h-full overflow-y-auto">
+      <Container className="py-6 max-w-3xl">
         <Typography variant="h1" className="text-2xl mb-2">
           חיבור סוכני AI לספר המתכונים
         </Typography>
-        <Typography variant="body" className="text-secondary-700 mb-6">
+        <Typography variant="body" className="text-secondary-700 leading-relaxed mb-6">
           אפשר לחבר את Claude, ChatGPT או כל סוכן AI אחר ישירות למאגר המתכונים המשפחתי, ולבקש ממנו
           דברים כמו &quot;תרכיב לי תפריט לשבת עם עיקרית בשרית וקינוח פרווה&quot; או &quot;מה אפשר להכין
           בפחות מחצי שעה?&quot;. הגישה היא לקריאה בלבד — אי אפשר לשנות או למחוק מתכונים דרכה.
         </Typography>
 
-        <section className="mb-8">
+        <section className="mb-5 rounded-2xl bg-white p-4 sm:p-6 border border-secondary-200 [overflow-wrap:anywhere]">
           <Typography variant="h2" className="text-xl mb-2">מה צריך?</Typography>
+          <p className="mb-3">הסוכן יוכל לקרוא מתכונים משפחתיים. השתמשו רק בכלי שאתם סומכים עליו, ושמרו את המפתח מחוץ לשיחה.</p>
           <ul className="list-disc pr-5 space-y-1 text-secondary-800">
             <li>
-              כתובת השרת: <code dir="ltr" className="bg-secondary-100 rounded px-1 break-all">{MCP_URL}</code>
+              כתובת השרת <CopyBlock text={MCP_URL} />
             </li>
             <li>מפתח גישה — נשלח אליכם בהודעה נפרדת. בכל מקום שכתוב {KEY_PLACEHOLDER} מדביקים אותו.</li>
           </ul>
         </section>
 
-        <section className="mb-8">
+        <section className="mb-5 rounded-2xl bg-white p-4 sm:p-6 border border-secondary-200 [overflow-wrap:anywhere]">
           <Typography variant="h2" className="text-xl mb-2">Claude Code (טרמינל)</Typography>
           <Typography variant="body" className="text-secondary-700">
             מריצים פעם אחת את הפקודה, ומאותו רגע לקלוד יש כלים לחיפוש מתכונים:
@@ -63,7 +64,7 @@ export default function AiAccessPage() {
           <CopyBlock text={CLAUDE_CODE_CMD} />
         </section>
 
-        <section className="mb-8">
+        <section className="mb-5 rounded-2xl bg-white p-4 sm:p-6 border border-secondary-200 [overflow-wrap:anywhere]">
           <Typography variant="h2" className="text-xl mb-2">
             אפליקציות עם קובץ הגדרות MCP (Claude Desktop, Cursor ועוד)
           </Typography>
@@ -75,7 +76,7 @@ export default function AiAccessPage() {
           <CopyBlock text={JSON_CONFIG} />
         </section>
 
-        <section className="mb-8">
+        <section className="mb-5 rounded-2xl bg-white p-4 sm:p-6 border border-secondary-200 [overflow-wrap:anywhere]">
           <Typography variant="h2" className="text-xl mb-2">אפליקציה שלא תומכת בכותרת Authorization?</Typography>
           <Typography variant="body" className="text-secondary-700">
             יש כלי גישור רשמי בשם mcp-remote. מגדירים את השרת כפקודת הרצה מקומית:
@@ -83,8 +84,9 @@ export default function AiAccessPage() {
           <CopyBlock text={MCP_REMOTE_CMD} />
         </section>
 
-        <section className="mb-8">
+        <section className="mb-5 rounded-2xl bg-white p-4 sm:p-6 border border-secondary-200 [overflow-wrap:anywhere]">
           <Typography variant="h2" className="text-xl mb-2">מה הסוכן יכול לעשות?</Typography>
+          <p className="mb-3">הסוכן יוכל לקרוא מתכונים משפחתיים. השתמשו רק בכלי שאתם סומכים עליו, ושמרו את המפתח מחוץ לשיחה.</p>
           <ul className="list-disc pr-5 space-y-1 text-secondary-800">
             <li>
               <b>search_recipes</b> — חיפוש לפי טקסט חופשי, קטגוריות, רמת קושי וזמן הכנה כולל.

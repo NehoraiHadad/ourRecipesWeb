@@ -1,3 +1,4 @@
+import { instructionText } from '@/lib/recipes/instructionText';
 import { formatIngredient, type StructuredIngredient } from '@/lib/recipes/ingredientParser';
 import files from './compact-v82.json';
 
@@ -15,7 +16,7 @@ export type Answer = { reply: string; writes: Write[] };
 
 export function activeRecipe(id: number, name: string, steps: string[], ingredients: StructuredIngredient[]): ActiveRecipe {
   const actions = steps.flatMap((line, step) => {
-    const instruction = line.trim().replace(/^(?:\d+[.)\-:]|[-*•])\s*/, '');
+    const instruction = instructionText(line);
     // Keep qualifications and explicit alternatives together with their source action.
     return instruction.split(/(?:;\s*|,\s*|\s+ו)(?=ל(?:ערבב|הוסיף|אפות|בשל|לוש|חמם|חתוך|טגן|רדד|מלא)(?![א-ת]))/)
       .map((source, i) => ({ id: 's' + step + 'a' + i, source: source.trim(), step }));

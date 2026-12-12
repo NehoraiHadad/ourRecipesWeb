@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import Image from 'next/image';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import RawRecipeView from '@/components/recipe/RawRecipeView';
 import useEscapeKey from '../hooks/useEscapeKey';
@@ -38,11 +39,7 @@ const VersionHistory: React.FC<VersionHistoryProps> = ({ recipeId, onRestore, on
 
   useEscapeKey(handleClose);
 
-  useEffect(() => {
-    fetchVersions();
-  }, [recipeId]);
-
-  const fetchVersions = async () => {
+  const fetchVersions = useCallback(async () => {
     try {
       const data = await VersionService.getVersions(recipeId);
 
@@ -57,7 +54,11 @@ const VersionHistory: React.FC<VersionHistoryProps> = ({ recipeId, onRestore, on
     } finally {
       setLoading(false);
     }
-  };
+  }, [recipeId]);
+
+  useEffect(() => {
+    fetchVersions();
+  }, [fetchVersions]);
 
   const handleRestore = async (versionId: number) => {
     try {
@@ -138,7 +139,7 @@ const VersionHistory: React.FC<VersionHistoryProps> = ({ recipeId, onRestore, on
         {version.image && (
           <div>
             <Typography variant="h4" className="text-gray-700 text-sm sm:text-base mb-1">תמונה:</Typography>
-            <img 
+            <Image unoptimized width={900} height={900}
               src={version.image} 
               alt={`תמונה לגרסה ${version.version_num}`}
               className="mt-2 max-w-full h-auto rounded-lg shadow-warm"

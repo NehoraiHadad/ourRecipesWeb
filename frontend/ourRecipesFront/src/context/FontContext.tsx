@@ -11,20 +11,20 @@ interface FontContextType {
 
 const FontContext = createContext<FontContextType | undefined>(undefined)
 
+const fonts: Array<{ id: FontFamily; name: string; description: string }> = [
+  { id: 'heebo', name: 'Heebo', description: 'כתב קריא גם בכותרות' },
+  { id: 'alemnew', name: 'אלמנו פלקה', description: 'כתב יד מסורתי' },
+  { id: 'amit', name: 'עמית מן', description: 'כתב יד מודרני' },
+  { id: 'aviya', name: 'אביה גנות', description: 'כתב יד אלגנטי' },
+  { id: 'omer', name: 'עומר וולף', description: 'כתב יד קליל' },
+  { id: 'savyon', name: 'סביון חן קיפר', description: 'כתב יד עגול' },
+  { id: 'shilo', name: 'שילה ראוכברגר', description: 'כתב יד קלאסי' },
+  { id: 'shir', name: 'שיר חנה גורגי', description: 'כתב יד נשי' },
+  { id: 'uriyah', name: 'אוריה מש', description: 'כתב יד מסורתי' }
+]
+
 export function FontProvider({ children }: { children: React.ReactNode }) {
   const [currentFont, setCurrentFont] = useState<FontFamily>('heebo')
-
-  const fonts: Array<{ id: FontFamily; name: string; description: string }> = [
-    { id: 'heebo', name: 'HEBBO', description: 'פונט ברירת מחדל' },
-    { id: 'alemnew', name: 'אלמנו פלקה', description: 'כתב יד מסורתי' },
-    { id: 'amit', name: 'עמית מן', description: 'כתב יד מודרני' },
-    { id: 'aviya', name: 'אביה גנות', description: 'כתב יד אלגנטי' },
-    { id: 'omer', name: 'עומר וולף', description: 'כתב יד קליל' },
-    { id: 'savyon', name: 'סביון חן קיפר', description: 'כתב יד עגול' },
-    { id: 'shilo', name: 'שילה ראוכברגר', description: 'כתב יד קלאסי' },
-    { id: 'shir', name: 'שיר חנה גורגי', description: 'כתב יד נשי' },
-    { id: 'uriyah', name: 'אוריה מש', description: 'כתב יד מסורתי' }
-  ]
 
   // Update CSS variable when font changes
   useEffect(() => {
@@ -36,16 +36,19 @@ export function FontProvider({ children }: { children: React.ReactNode }) {
 
   const setFont = (font: FontFamily) => {
     setCurrentFont(font)
-    localStorage.setItem('preferred-font', font)
+    document.documentElement.style.setProperty('--recipe-script', 'var(--font-' + font + ')')
+    try { localStorage.setItem('preferred-font', font) } catch { /* Session only. */ }
   }
 
-  // Load preferred font on mount
   useEffect(() => {
-    const savedFont = localStorage.getItem('preferred-font') as FontFamily
-    if (savedFont && fonts.some(f => f.id === savedFont)) {
-      setCurrentFont(savedFont)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    try {
+      const saved = localStorage.getItem('preferred-font')
+      const selected = fonts.find(font => font.id === saved)
+      if (selected) {
+        setCurrentFont(selected.id)
+        document.documentElement.style.setProperty('--recipe-script', 'var(--font-' + selected.id + ')')
+      }
+    } catch { /* Keep the default when storage is unavailable. */ }
   }, [])
 
   return (

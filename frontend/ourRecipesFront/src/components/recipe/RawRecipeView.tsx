@@ -8,6 +8,7 @@
  * are free-form and perfectly readable; only an explicit `parse_errors` list
  * (rendered by the management screens) calls them out.
  */
+import Image from 'next/image';
 import React from 'react';
 import { imageSrc } from '@/utils/imageSrc';
 import { Typography } from '@/components/ui/Typography';
@@ -41,7 +42,7 @@ const RawRecipeView: React.FC<RawRecipeViewProps> = ({ title, text, notice, imag
   return (
     <div className="bg-white rounded-lg overflow-hidden">
       {image && (
-        <img
+        <Image unoptimized width={900} height={900}
           src={imageSrc(image)}
           alt={heading}
           className="rounded-lg w-full h-auto mb-4"

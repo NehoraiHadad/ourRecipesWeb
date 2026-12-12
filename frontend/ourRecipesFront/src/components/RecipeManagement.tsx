@@ -1,14 +1,12 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ViewMode, BulkAction } from '../types/management';
 import RecipeToolbar from './RecipeToolbar';
 import RecipeList from './management/RecipeList';
+import RecipeImport from './management/RecipeImport';
 import RecipeGrid from './management/RecipeGrid';
 import Spinner from '@/components/ui/Spinner';
 import { useAuthContext } from '../context/AuthContext';
-import TypingEffect from './TypingEffect';
 import { useInfiniteScroll } from '@/hooks/useInfiniteScroll';
-import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
-import { RecipeCardSkeleton } from '@/components/ui/Skeleton';
 import { apiService } from '@/services/apiService';
 import { RecipeService } from '@/services/recipeService';
 import type { SerializedRecipe } from '@/lib/serializers/recipeTypes';
@@ -26,7 +24,11 @@ export default function RecipeManagement() {
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [showMessage, setShowMessage] = useState({ status: false, message: "" });
+  const [notice, setNotice] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [query, setQuery] = useState('');
+  const [toolbarKey, setToolbarKey] = useState(0);
+  const generation = useRef(0);
   const [isProcessing, setIsProcessing] = useState(false);
   const [sortBy, setSortBy] = useState('date_desc');
   const [filterBy, setFilterBy] = useState('all');
@@ -36,6 +38,8 @@ export default function RecipeManagement() {
   const { authState } = useAuthContext();
   
   const fetchRecipes = useCallback(async () => {
+    const id = ++generation.current;
+    setError(null);
     try {
       setLoading(true);
 
@@ -50,25 +54,27 @@ export default function RecipeManagement() {
           pagination: { page: number; totalPages: number };
         }>(`/api/recipes/manage?page=${page}&pageSize=${MANAGE_PAGE_SIZE}`, { timeout: 30000 });
 
-        collected.push(...(response?.data ?? []));
+        if (id !== generation.current) return;
+        if (!Array.isArray(response?.data)) throw new Error('Invalid recipes response');
+        collected.push(...response.data);
         totalPages = response?.pagination?.totalPages ?? 1;
         page += 1;
       } while (page <= totalPages);
 
-      setRecipes(collected);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'An error occurred');
+      setRecipes(Array.from(new Map(collected.map(row => [row.id, row])).values()));
+    } catch {
+      if (generation.current === id) setError('טעינת המתכונים נכשלה. בדקו את החיבור ונסו שוב.');
     } finally {
-      setLoading(false);
+      if (generation.current === id) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchRecipes();
+    void fetchRecipes();
   }, [fetchRecipes]);
 
   const handleBulkAction = async (action: BulkAction, data?: any) => {
-    if (!selectedRecipes.length || !authState.canEdit) return;
+    if (!selectedRecipes.length || !authState.canEdit || isProcessing || loading || error) return;
     
     setIsProcessing(true);
     try {
@@ -84,40 +90,26 @@ export default function RecipeManagement() {
         data
       }, { timeout: BULK_TIMEOUT });
 
-      const label = action === 'parse' ? 'פרסור' : 'פעולה';
-      const failedNote = result.failed > 0 ? `, ${result.failed} נכשלו` : '';
-
-      setShowMessage({
-        status: true,
-        // A batch too big for one run stops at the server's deadline. Say so,
-        // and keep the selection so the next click continues from there.
-        message: result.remaining > 0
-          ? `${label} חלקי: ${result.processed} מתכונים עודכנו${failedNote}. נותרו ${result.remaining} — לחצו שוב כדי להמשיך.`
-          : `${label} הושלמה בהצלחה: ${result.processed} מתכונים עודכנו${failedNote}`
-      });
-
+      // The server gives counts, not IDs. Replaying the whole selection
+      // could process already completed recipes twice.
+      const notes = [`עודכנו ${result.processed} מתוך ${result.total} מתכונים.`];
+      if (result.failed) notes.push(`העיבוד נכשל עבור ${result.failed} מתכונים.`);
+      if (result.remaining) notes.push(`נותרו ${result.remaining} לעיבוד. בדקו את הרשימה ובחרו את המתכונים שנותרו.`);
+      setNotice(notes.join(' '));
+      setSelectedRecipes([]);
       await fetchRecipes();
-      if (result.remaining === 0) setSelectedRecipes([]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Bulk action failed');
-      setShowMessage({
-        status: true,
-        message: `שגיאה בביצוע הפעולה: ${err instanceof Error ? err.message : 'אירעה שגיאה'}`
-      });
+    } catch {
+      setNotice('לא ניתן לאשר את השלמת העיבוד. בדקו אילו מתכונים עודכנו לפני ניסיון נוסף.');
+      setSelectedRecipes([]);
+      await fetchRecipes();
     } finally {
       setIsProcessing(false);
     }
   };
 
   const handleRecipeUpdate = async (updatedRecipe: SerializedRecipe) => {
-    const recipeIndex = recipes.findIndex(r => r.id === updatedRecipe.id);
-    if (recipeIndex === -1) return;
-
-    setRecipes(prev => [
-      ...prev.slice(0, recipeIndex),
-      updatedRecipe,
-      ...prev.slice(recipeIndex + 1)
-    ]);
+    setRecipes(prev => prev.map(recipe => recipe.id === updatedRecipe.id ? updatedRecipe : recipe));
+    setSelectedRecipes(prev => prev.filter(id => id !== updatedRecipe.id));
   };
 
   const handleViewModeChange = (mode: ViewMode) => {
@@ -125,34 +117,34 @@ export default function RecipeManagement() {
   };
 
   const handleConfirmDelete = async () => {
-    if (!recipeToDelete) return;
+    if (!recipeToDelete || isDeleting || !authState.canEdit) return;
+    setDeleteError('');
 
     setIsDeleting(true);
     try {
       await RecipeService.deleteRecipe(recipeToDelete.telegram_id);
       setRecipes(prev => prev.filter(r => r.id !== recipeToDelete.id));
       setSelectedRecipes(prev => prev.filter(id => id !== recipeToDelete.id));
-      setShowMessage({ status: true, message: 'המתכון נמחק בהצלחה' });
+      setNotice('המתכון נמחק בהצלחה');
       setRecipeToDelete(null);
-    } catch (err) {
-      setShowMessage({
-        status: true,
-        message: `שגיאה במחיקת המתכון: ${err instanceof Error ? err.message : 'אירעה שגיאה'}`
-      });
+    } catch {
+      setDeleteError('לא הצלחנו למחוק את המתכון. נסו שוב.');
     } finally {
       setIsDeleting(false);
     }
   };
 
-  const handleMessageComplete = () => {
-    setShowMessage({ status: false, message: "" });
-  };
-
   const filteredAndSortedRecipes = useMemo(() => {
-    let result = [...recipes];
+    const term = query.trim().toLocaleLowerCase('he');
+    let result = term ? recipes.filter(recipe =>
+      [recipe.title, ...(recipe.categories ?? []), recipe.raw_content].some(value => value?.toLocaleLowerCase('he').includes(term))
+    ) : [...recipes];
 
     // Filter
     switch (filterBy) {
+      case 'review':
+        result = result.filter(recipe => recipe.needs_review);
+        break;
       case 'parsed':
         result = result.filter(recipe => recipe.is_parsed);
         break;
@@ -194,7 +186,7 @@ export default function RecipeManagement() {
     }
 
     return result;
-  }, [recipes, sortBy, filterBy]);
+  }, [recipes, sortBy, filterBy, query]);
 
   // Infinite scroll for better performance
   const {
@@ -202,6 +194,8 @@ export default function RecipeManagement() {
     hasMore,
     isLoading: isLoadingMore,
     observerTarget,
+    loadMore,
+    reset,
     displayedCount,
     totalItems
   } = useInfiniteScroll({
@@ -212,10 +206,13 @@ export default function RecipeManagement() {
   });
 
   const handleSort = async (newSortBy: string) => {
+    reset();
     setSortBy(newSortBy);
   };
 
   const handleFilter = async (newFilterBy: string) => {
+    reset();
+    setSelectedRecipes([]);
     setFilterBy(newFilterBy);
   };
 
@@ -226,67 +223,92 @@ export default function RecipeManagement() {
       prev.includes(id) ? prev.filter(p => p !== id) : [...prev, id]
     ),
     onRecipeUpdate: handleRecipeUpdate,
-    onDelete: setRecipeToDelete,
+    onDelete: (recipe: SerializedRecipe) => { setDeleteError(''); setRecipeToDelete(recipe); },
+    onLoadMore: loadMore,
     hasMore,
     isLoadingMore,
     observerTarget
   };
 
   return (
-    <div className="flex flex-col h-full">
-      <RecipeToolbar
-        selectedCount={selectedRecipes.length}
-        onBulkAction={handleBulkAction}
-        viewMode={viewMode}
-        onViewModeChange={handleViewModeChange}
-        isProcessing={isProcessing}
-        onSort={handleSort}
-        onFilter={handleFilter}
-      />
-
-      {/* Recipe Count Info */}
-      {!loading && !error && totalItems > 20 && (
-        <div className="px-6 py-2 text-sm text-secondary-600 bg-secondary-50 border-b">
-          מציג {displayedCount} מתוך {totalItems} מתכונים
-        </div>
-      )}
-
-      {loading ? (
-        <div className="flex-1 flex items-center justify-center">
-          <Spinner message="טוען מתכונים..." />
-        </div>
-      ) : error ? (
-        <div className="flex-1 flex items-center justify-center text-red-500">
-          {error}
-        </div>
-      ) : displayedItems.length === 0 ? (
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center">
-            <p className="text-lg text-secondary-500">לא נמצאו מתכונים</p>
-            <p className="text-sm text-secondary-400 mt-2">נסה לשנות את הסינון או החיפוש</p>
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 overflow-auto">
-          {viewMode === 'list' ? (
-            <RecipeList {...commonProps} />
-          ) : (
-            <RecipeGrid {...commonProps} />
+    <div className="flex flex-col h-full min-w-0">
+      <div className="[&_div:has(>select)]:min-w-0 [&_select]:!min-w-0 [&_select]:w-full sm:[&_select]:w-auto [&_select]:!px-1 sm:[&_select]:!px-3 [&_select]:min-h-11 sm:[&_select]:!min-w-[120px]">
+        <RecipeToolbar key={toolbarKey}
+          reviewCount={recipes.filter(recipe => recipe.needs_review).length}
+          hasRows={totalItems > 0}
+          selectedCount={selectedRecipes.length}
+          onBulkAction={handleBulkAction}
+          viewMode={viewMode}
+          onViewModeChange={handleViewModeChange}
+          isProcessing={isProcessing}
+          onSort={handleSort}
+          onFilter={handleFilter}
+        />
+      </div>
+      {!loading && !error && (
+        <div className="flex flex-wrap gap-2 items-center bg-white border-b p-2">
+          {authState.canEdit && <RecipeImport disabled={isProcessing} onSaved={recipe => {
+            setRecipes(prev => [recipe, ...prev]);
+            setSelectedRecipes([]);
+            setQuery('');
+            setFilterBy('all');
+            setSortBy('date_desc');
+            setToolbarKey(key => key + 1);
+            reset();
+            setNotice('המתכון נוסף לספר המתכונים');
+          }} />}
+          {!!recipes.length && <input type="search" aria-label="חיפוש בניהול המתכונים" placeholder="חיפוש לפי שם, קטגוריה או מצרך"
+            className="flex-1 min-w-0 min-h-11 px-3 text-sm rounded-lg border border-secondary-300"
+            value={query} disabled={isProcessing} onChange={event => {
+              setQuery(event.target.value);
+              setSelectedRecipes([]);
+              reset();
+            }} />}
+          <span role="status" className="text-sm text-secondary-700">{displayedCount} מתוך {totalItems}</span>
+          {!!selectedRecipes.length && !isProcessing && (
+            <button className="text-sm text-primary-900 min-h-11 px-2 underline" onClick={() => setSelectedRecipes([])}>ניקוי בחירה</button>
           )}
         </div>
       )}
+      {notice && <div role="status" className="flex items-center justify-between gap-2 bg-primary-50 px-3 py-2 text-sm text-primary-900">
+        <span>{notice}</span>
+        <button type="button" className="min-h-11 px-2 underline" onClick={() => setNotice('')}>סגירה</button>
+      </div>}
 
-      {showMessage.status && (
-        <TypingEffect
-          message={showMessage.message}
-          onComplete={handleMessageComplete}
-        />
+      {loading ? (
+        <div className="flex-1 flex items-center justify-center"><Spinner message="טוענים מתכונים…" /></div>
+      ) : error ? (
+        <div className="m-auto px-4 py-6 text-center">
+          <p role="alert" className="text-red-800">{error}</p>
+          <button type="button" onClick={() => void fetchRecipes()} className="mt-3 rounded-lg px-4 min-h-11 bg-primary-900 text-white">ניסיון נוסף</button>
+        </div>
+      ) : displayedItems.length === 0 ? (
+        <div className="m-auto p-4 text-center text-secondary-800">
+          <p className="text-lg font-medium">{!recipes.length ? 'עדיין אין מתכונים לניהול' :
+            filterBy === 'review' && !query.trim() ? 'אין מתכונים שממתינים לבדיקה' : 'אין מתכונים שמתאימים לבחירה'}</p>
+          {!!recipes.length && <button type="button" className="mt-3 min-h-11 rounded-lg px-4 bg-primary-900 text-white"
+            onClick={() => {
+              setQuery('');
+              setFilterBy('all');
+              setSortBy('date_desc');
+              setToolbarKey(key => key + 1);
+              reset();
+            }}>הצגת כל המתכונים</button>}
+        </div>
+      ) : (
+        <fieldset disabled={isProcessing} aria-busy={isProcessing} key={filterBy + ':' + sortBy + ':' + query}
+          className="min-h-0 min-w-0 flex-1 overflow-auto">
+          {viewMode === 'list' ? <RecipeList {...commonProps} /> : <RecipeGrid {...commonProps} />}
+        </fieldset>
       )}
 
       <ConfirmDialog
         isOpen={!!recipeToDelete}
         title="מחיקת מתכון"
-        message={`האם אתה בטוח שברצונך למחוק את "${recipeToDelete?.title ?? ''}"?`}
+        message={<>
+          למחוק את ״{recipeToDelete?.title || 'מתכון ללא שם'}״?
+          {deleteError && <span role="alert" className="mt-2 block text-red-800">{deleteError}</span>}
+        </>}
         isLoading={isDeleting}
         onConfirm={handleConfirmDelete}
         onClose={() => setRecipeToDelete(null)}

@@ -1,132 +1,121 @@
-/**
- * The image half of the recipe edit form: preview, upload from the device and
- * "generate with AI". Extracted from `RecipeEditForm` during stage D so both
- * files stay small.
- */
-import React, { useState } from 'react';
+import Image from 'next/image';
+import React, { useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { ProgressIndicator } from '@/components/ui/ProgressIndicator';
-import { useProgress, AI_IMAGE_GENERATION_STEPS } from '@/hooks/useProgress';
 import { apiService } from '@/services/apiService';
 
-/** Image generation is an AI call — far slower than the default timeout. */
 const AI_TIMEOUT = 180000;
 const MAX_SIZE = 5 * 1024 * 1024;
 
 interface RecipeImageFieldProps {
   image: string | null;
   onChange: (image: string | null) => void;
-  /** The recipe in plain words — what the image model is asked to draw. */
+  onBusyChange: (busy: boolean) => void;
   recipeContent: string;
 }
 
-const RecipeImageField: React.FC<RecipeImageFieldProps> = ({ image, onChange, recipeContent }) => {
-  const [isBusy, setIsBusy] = useState(false);
-  const imageProgress = useProgress({
-    steps: AI_IMAGE_GENERATION_STEPS,
-    onComplete: () => setIsBusy(false),
-    onError: (error) => {
-      alert(error.message);
-      setIsBusy(false);
-    }
-  });
+type Undo = { image: string | null; generated: boolean };
 
-  const handleUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+export default function RecipeImageField({ image, onChange, onBusyChange, recipeContent }: RecipeImageFieldProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const [pending, setPending] = useState<'upload' | 'generate' | null>(null);
+  const [error, setError] = useState('');
+  const [previous, setPrevious] = useState<Undo | null>(null);
+  const [generated, setGenerated] = useState(false);
+
+  function begin(kind: 'upload' | 'generate') {
+    setError('');
+    setPending(kind);
+    onBusyChange(true);
+  }
+
+  function finish() {
+    setPending(null);
+    onBusyChange(false);
+  }
+
+  function replace(source: string, ai: boolean) {
+    setPrevious({ image, generated });
+    setGenerated(ai);
+    onChange(source);
+  }
+
+  function handleUpload(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      alert('נא להעלות קובץ תמונה בלבד');
+    event.target.value = '';
+    if (!file || pending) return;
+    if (!file.type.startsWith('image/') || !file.size) {
+      setError('יש לבחור קובץ תמונה תקין.');
       return;
     }
     if (file.size > MAX_SIZE) {
-      alert('גודל התמונה חורג מהמותר (מקסימום 5MB)');
+      setError('יש לבחור תמונה בגודל עד 5 מגה־בייט.');
       return;
     }
 
-    setIsBusy(true);
+    begin('upload');
     const reader = new FileReader();
-    reader.onloadend = () => {
-      onChange(reader.result as string);
-      setIsBusy(false);
+    // loadend fires on errors as well. Never replace the draft with a failed read.
+    reader.onload = () => {
+      if (typeof reader.result === 'string') replace(reader.result, false);
     };
-    reader.onerror = () => {
-      alert('שגיאה בקריאת הקובץ');
-      setIsBusy(false);
-    };
+    reader.onerror = () => setError('קריאת הקובץ נכשלה. אפשר לנסות תמונה אחרת.');
+    reader.onloadend = finish;
     reader.readAsDataURL(file);
-  };
+  }
 
-  const handleAIGenerate = async () => {
+  async function generate() {
+    if (pending || !recipeContent.trim()) return;
+    begin('generate');
     try {
-      setIsBusy(true);
-      imageProgress.start();
-
-      if (!recipeContent.trim()) {
-        throw new Error('נדרש למלא כותרת ומצרכים לפני יצירת תמונה');
-      }
-
-      imageProgress.startStep(0);
-      imageProgress.completeStep(0);
-
-      imageProgress.startStep(1);
-      // `POST /api/recipes/generate-image` answers `{ data: { image_url } }`
-      // — a permanent Vercel Blob URL, not a data URI (Wave 2A).
       const result = await apiService.post<{ data: { image_url: string } }>(
         '/api/recipes/generate-image',
         { recipeContent },
         { timeout: AI_TIMEOUT }
       );
-      imageProgress.completeStep(1);
-
-      imageProgress.startStep(2);
-      onChange(result?.data?.image_url ?? null);
-      imageProgress.completeStep(2);
-    } catch (error) {
-      console.error('Error generating image:', error);
-      imageProgress.errorStep(imageProgress.currentStepIndex, error as Error);
-      alert(error instanceof Error ? error.message : 'שגיאה ביצירת התמונה');
+      const source = result?.data?.image_url;
+      if (typeof source !== 'string' || !source.startsWith('https://')) throw new Error('Missing generated image');
+      replace(source, true);
+    } catch {
+      setError('יצירת התמונה נכשלה. אפשר לנסות שוב או להעלות תמונה מהמכשיר.');
+    } finally {
+      finish();
     }
-  };
+  }
 
   return (
-    <div className="space-y-4">
-      {isBusy ? (
-        <div className="bg-gradient-to-br from-primary-50 to-white rounded-lg p-4 shadow-sm border border-primary-200">
-          <ProgressIndicator
-            steps={imageProgress.steps}
-            currentStepIndex={imageProgress.currentStepIndex}
-            variant="bar"
-            showEstimatedTime={true}
+    <div className="space-y-3">
+      {image && (
+        <figure className="space-y-2">
+          <Image unoptimized width={900} height={600}
+            src={image} alt="תצוגה מקדימה של תמונת המתכון"
+            className="max-w-full h-auto max-h-80 object-contain mx-auto rounded-xl surface-enter"
           />
-        </div>
-      ) : (
-        image && (
-          <img
-            src={image}
-            alt="Recipe"
-            className="max-w-full h-auto rounded-lg shadow-md"
-          />
-        )
+          {generated && <figcaption className="text-sm text-center text-secondary-700">המחשה שנוצרה בבינה מלאכותית</figcaption>}
+        </figure>
       )}
-      <div className="flex gap-2">
-        <input type="file" onChange={handleUpload} accept="image/*" className="hidden" id="photo-upload" />
-        <label htmlFor="photo-upload" className="flex-1">
-          <Button
-            type="button"
-            variant="secondary"
-            className="w-full"
-            onClick={() => document.getElementById('photo-upload')?.click()}
-          >
-            {image ? 'החלף תמונה' : 'העלה תמונה'}
-          </Button>
-        </label>
-        <Button type="button" variant="secondary" onClick={handleAIGenerate} className="flex-1">
+      <p role="status" className="text-center text-sm text-primary-900 empty:hidden">
+        {pending === 'upload' ? 'התמונה נטענת…' : pending === 'generate' ? 'התמונה בהכנה. אפשר להמשיך לערוך את המתכון.' : ''}
+      </p>
+      {error && <p role="alert" className="text-red-700">{error}</p>}
+      <div className="flex flex-wrap justify-center gap-2">
+        <input ref={input} type="file" onChange={handleUpload} accept="image/*" className="hidden" disabled={!!pending} />
+        <Button type="button" variant="secondary" className="flex-1" disabled={!!pending}
+          onClick={() => input.current?.click()}>
+          {image ? 'החלף תמונה' : 'העלה תמונה'}
+        </Button>
+        <Button type="button" variant="secondary" onClick={generate} className="flex-1"
+          disabled={!!pending || !recipeContent.trim()} isLoading={pending === 'generate'}>
           צור תמונה עם AI
         </Button>
+        {previous && <Button type="button" variant="ghost" disabled={!!pending} onClick={() => {
+          onChange(previous.image);
+          setGenerated(previous.generated);
+          setPrevious(null);
+          setError('');
+        }}>
+          ביטול שינוי התמונה
+        </Button>}
       </div>
     </div>
   );
-};
-
-export default RecipeImageField;
+}

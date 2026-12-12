@@ -86,7 +86,8 @@ export async function PATCH(
     const updatedItem = await prisma.shoppingListItem.update({
       where: { id: item.id },
       data: {
-        is_checked: body.is_checked
+        is_checked: body.is_checked,
+        at_home: body.is_checked && body.at_home === true
       }
     });
 
@@ -119,6 +120,7 @@ export async function PUT(
         quantity: body.quantity !== undefined ? body.quantity : item.quantity,
         category: body.category !== undefined ? body.category : item.category,
         notes: body.notes !== undefined ? body.notes : item.notes,
+        ...(body.is_checked !== undefined ? { at_home: false } : {}),
         is_checked: body.is_checked !== undefined ? body.is_checked : item.is_checked
       }
     });

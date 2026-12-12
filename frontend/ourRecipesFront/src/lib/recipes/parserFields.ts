@@ -15,7 +15,7 @@ import {
   type RecipeDifficultyValue
 } from '@/lib/recipes/parserLabels';
 
-const MAX_PREP_MINUTES = 1440;
+export const MAX_PREP_MINUTES = 1440;
 const MAX_CATEGORIES = 5;
 
 /** `זמן הכנה: 45 דקות` → 45. The first number on the line wins. */

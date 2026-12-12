@@ -73,7 +73,7 @@
     "dotenv": "^17.2.3",
     "esbuild": "0.25.12",
     "eslint": "^8.57.1",
-    "eslint-config-next": "^16.0.3",
+    "eslint-config-next": "14.2.35",
     "fake-indexeddb": "6.2.4",
     "jsdom": "^24.0.0",
     "pino-pretty": "^13.1.2",

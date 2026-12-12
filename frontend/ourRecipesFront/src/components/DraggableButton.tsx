@@ -9,14 +9,6 @@ const DraggableBubble: React.FC<DraggableBubbleProps> = ({ onClick }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [dragged, setDragged] = useState(false);
 
-  const startDrag = useCallback(() => {
-    setDragged(false);
-    document.addEventListener("mousemove", onDrag);
-    document.addEventListener("mouseup", endDrag);
-    document.addEventListener("touchmove", onDrag);
-    document.addEventListener("touchend", endDrag);
-  }, []);
-
   const onDrag = useCallback((event: MouseEvent | TouchEvent) => {
     setDragged(true);
     event.preventDefault();
@@ -29,12 +21,22 @@ const DraggableBubble: React.FC<DraggableBubbleProps> = ({ onClick }) => {
     }
   }, []);
 
-  const endDrag = useCallback(() => {
+  const endDrag = useCallback(function endDrag() {
     document.removeEventListener("mousemove", onDrag);
     document.removeEventListener("mouseup", endDrag);
     document.removeEventListener("touchmove", onDrag);
     document.removeEventListener("touchend", endDrag);
-  }, []);
+  }, [onDrag]);
+
+  const startDrag = useCallback(() => {
+    setDragged(false);
+    document.addEventListener("mousemove", onDrag);
+    document.addEventListener("mouseup", endDrag);
+    document.addEventListener("touchmove", onDrag);
+    document.addEventListener("touchend", endDrag);
+  }, [onDrag, endDrag]);
+
+  React.useEffect(() => endDrag, [endDrag]);
 
   return (
     <div

@@ -456,6 +456,7 @@ describe('PUT /api/menus/:id/meals/:mealId/recipes/:recipeId (replace)', () => {
 
     prismaMock.menu.findUnique.mockResolvedValue({ user_id: OWNER } as any);
     prismaMock.mealRecipe.findFirst.mockResolvedValue({ id: 100, menu_meal_id: 10, recipe_id: 5 } as any);
+    prismaMock.recipe.findFirst.mockResolvedValue({ id: 8 } as any);
     prismaMock.mealRecipe.update.mockResolvedValue({
       id: 100,
       menu_meal_id: 10,
@@ -542,6 +543,27 @@ describe('GET /api/menus/:id/meals/:mealId/recipes/:recipeId/suggestions', () =>
     expect(json.suggestions).toHaveLength(1);
     expect(json.suggestions[0].difficulty).toBe('medium');
     expect(json.suggestions[0].telegram_id).toBe(9009);
+    expect(prismaMock.mealRecipe.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { menu_meal_id: 10, recipe_id: 5, meal: { menu_id: 1 } }
+    }));
+  });
+
+  it('matches Hebrew course names and excludes contradictory tags and existing dishes', async () => {
+    const { GET } = await import('@/app/api/menus/[id]/meals/[mealId]/recipes/[recipeId]/suggestions/route');
+    prismaMock.menu.findUnique.mockResolvedValue({ id: 1, user_id: OWNER, dietary_type: 'MEAT' } as never);
+    prismaMock.mealRecipe.findFirst.mockResolvedValue({ course_type: 'קינוח' } as never);
+    prismaMock.recipe.findMany.mockResolvedValue([
+      { id: 7, categories: 'חלבי,פרווה,קינוח' },
+      { id: 8, categories: 'פרווה,קינוח' }
+    ] as never);
+    const request = createMockRequest('http://localhost:3000/api/menus/1/meals/10/recipes/5/suggestions', {
+      headers: await authHeaders()
+    });
+    const response = await GET(request, { params: { id: '1', mealId: '10', recipeId: '5' } });
+    expect((await response.json()).suggestions).toMatchObject([{ id: 8 }]);
+    const where = prismaMock.recipe.findMany.mock.calls[0][0]?.where;
+    expect(where).toMatchObject({ meal_recipes: { none: { meal: { menu_id: 1 } } } });
+    expect(JSON.stringify(where)).toContain('קינוח');
   });
 
   it('403s for a private menu belonging to someone else', async () => {

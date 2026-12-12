@@ -47,7 +47,7 @@ export function PlaceCard({ place, onEdit, onDelete }: PlaceCardProps) {
           <div className="flex-shrink-0 w-8 h-8 rounded-full bg-secondary-50 flex items-center justify-center">
             <span className="text-lg">{getPlaceEmoji(place.type)}</span>
           </div>
-          <Typography variant="h3" className="text-xl truncate font-medium">{place.name}</Typography>
+          <Typography variant="h2" className="text-xl truncate font-medium">{place.name}</Typography>
         </div>
         <div className="flex gap-1 flex-shrink-0">
           <Button
@@ -62,13 +62,13 @@ export function PlaceCard({ place, onEdit, onDelete }: PlaceCardProps) {
               <line x1="12" y1="2" x2="12" y2="15" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </Button>
-          <Button variant="ghost" onClick={() => onEdit(place)} className="p-1.5 hover:bg-secondary-50">
+          <Button variant="ghost" aria-label={"עריכת ההמלצה " + place.name} onClick={() => onEdit(place)} className="p-1.5 hover:bg-secondary-50">
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" strokeLinecap="round" strokeLinejoin="round"/>
               <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </Button>
-          <Button variant="ghost" onClick={() => onDelete(place)} className="text-red-600 hover:text-red-700 hover:bg-red-50 p-1.5">
+          <Button variant="ghost" aria-label={"מחיקת ההמלצה " + place.name} onClick={() => onDelete(place)} className="text-red-600 hover:text-red-700 hover:bg-red-50 p-1.5">
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>

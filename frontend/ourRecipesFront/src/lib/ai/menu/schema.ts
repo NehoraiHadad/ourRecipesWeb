@@ -67,9 +67,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Models answer `"12"` for INTEGER fields often enough to be worth coercing. */
 function asInteger(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
-  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return Number(value.trim());
-  return null;
+  const integer = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : value;
+  return typeof integer === 'number' && Number.isInteger(integer) && integer > 0 && integer <= 2147483647
+    ? integer : null;
 }
 
 function asNonEmptyString(value: unknown): string | null {
