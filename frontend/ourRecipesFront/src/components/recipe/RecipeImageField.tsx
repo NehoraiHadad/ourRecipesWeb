@@ -1,9 +1,9 @@
+import { AI_TIMEOUT, aiErrorMessage } from '@/services/aiFeedback';
 import Image from 'next/image';
 import React, { useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { apiService } from '@/services/apiService';
 
-const AI_TIMEOUT = 180000;
 const MAX_SIZE = 5 * 1024 * 1024;
 
 interface RecipeImageFieldProps {
@@ -70,13 +70,13 @@ export default function RecipeImageField({ image, onChange, onBusyChange, recipe
       const result = await apiService.post<{ data: { image_url: string } }>(
         '/api/recipes/generate-image',
         { recipeContent },
-        { timeout: AI_TIMEOUT }
+        { timeout: AI_TIMEOUT.image }
       );
       const source = result?.data?.image_url;
       if (typeof source !== 'string' || !source.startsWith('https://')) throw new Error('Missing generated image');
       replace(source, true);
-    } catch {
-      setError('יצירת התמונה נכשלה. אפשר לנסות שוב או להעלות תמונה מהמכשיר.');
+    } catch (reason) {
+      setError(aiErrorMessage(reason, 'יצירת התמונה נכשלה. אפשר לנסות שוב.') + ' אפשר להעלות תמונה מהמכשיר.');
     } finally {
       finish();
     }

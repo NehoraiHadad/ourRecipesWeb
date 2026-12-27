@@ -118,6 +118,19 @@ describe('reviewMenuDraft', () => {
     expect(result.issues.join()).toContain('חציל');
   });
 
+  it('allows shared ingredients across distinct meals with the same label', async () => {
+    prismaMock.recipe.findMany.mockResolvedValue([
+      dbRecipe(1, 'סלט חצילים', ['חציל']),
+      dbRecipe(2, 'מוסקה חצילים', ['חציל'])
+    ] as never);
+    const result = await reviewMenuDraft({
+      meals: [1, 2].map(recipe_id => ({
+        meal_type: 'ארוחת ערב', recipes: [{ recipe_id, course_type: 'עיקרית' }]
+      }))
+    });
+    expect(result.ok).toBe(true);
+  });
+
   it('ignores pantry staples shared by every recipe', async () => {
     prismaMock.recipe.findMany.mockResolvedValue([
       dbRecipe(1, 'סלט ירקות', ['מלח', 'שמן זית', 'חסה']),

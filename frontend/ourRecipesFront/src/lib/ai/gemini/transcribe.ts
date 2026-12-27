@@ -1,5 +1,6 @@
 import { Type, type Schema } from '@google/genai';
 import { observeGemini } from './observe';
+import { withRetry } from './retry';
 import { getGemini } from './client';
 import { GEMINI_TEXT_FALLBACK_MODEL } from '../models';
 import { readTranscription, UNCLEAR } from '@/lib/recipes/transcription';
@@ -24,16 +25,16 @@ title הוא שם המנה אם כתוב ואחרת מחרוזת ריקה. ingre
 export async function transcribeRecipe(data: string) {
   // A family photo goes only to the named provider. No fallback uploads, storage or retries.
   const model = process.env.AI_MODEL_TRANSCRIBE?.trim() || GEMINI_TEXT_FALLBACK_MODEL;
-  const response = await observeGemini('transcription', model, () => getGemini().models.generateContent({
+  const response = await observeGemini('transcription', model, () => withRetry(signal => getGemini().models.generateContent({
     model,
     contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data } }] }],
     config: {
       systemInstruction: prompt,
       responseMimeType: 'application/json',
       responseSchema: schema,
-      abortSignal: AbortSignal.timeout(45000)
+      abortSignal: signal
     }
-  }));
+  }), { retries: 0, timeoutMs: 45_000 }));
   try {
     const transcript = readTranscription(JSON.parse(response.text ?? ''));
     if (transcript) return transcript;

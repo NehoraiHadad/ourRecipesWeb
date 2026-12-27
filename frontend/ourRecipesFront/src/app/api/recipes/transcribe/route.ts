@@ -1,8 +1,9 @@
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { NextRequest } from 'next/server';
 import { authErrorResponse, requireEditPermission } from '@/lib/auth';
 import { transcribeRecipe } from '@/lib/ai/gemini/transcribe';
 import { MAX_TRANSCRIPT_JPEG, TRANSCRIPT_EDGE } from '@/lib/recipes/transcription';
-import { ApiError, BadRequestError } from '@/lib/utils/api-errors';
+import { BadRequestError } from '@/lib/utils/api-errors';
 import { parseBody } from '@/lib/utils/api-validation';
 
 export const maxDuration = 60;
@@ -52,9 +53,6 @@ export async function POST(request: NextRequest) {
     const result = await transcribeRecipe(data);
     return Response.json({ data: result }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
-    // Provider exceptions may contain private input, so never echo or log them.
-    const status = error instanceof ApiError ? error.statusCode : 503;
-    const message = error instanceof ApiError ? error.message : 'שירות התמלול אינו זמין כרגע. נסו שוב מאוחר יותר.';
-    return Response.json({ error: { statusCode: status, message } }, { status });
+    return aiErrorResponse('transcribe', error);
   }
 }

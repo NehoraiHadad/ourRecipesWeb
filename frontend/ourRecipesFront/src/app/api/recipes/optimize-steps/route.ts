@@ -8,12 +8,13 @@
  * Gemini `responseSchema`, and the answer is validated here: a non-conforming
  * answer becomes a 502 rather than free text leaking into the UI.
  */
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { readTextFields } from '@/lib/ai/gemini/requestText';
 import { NextRequest } from 'next/server';
 import { optimizeRecipeSteps } from '@/lib/services/aiService';
 import { parseOptimizedSteps } from '@/lib/recipes/optimizedSteps';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError, BadGatewayError } from '@/lib/utils/api-errors';
+import { BadGatewayError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 
 export async function POST(request: NextRequest) {
@@ -27,7 +28,7 @@ export async function POST(request: NextRequest) {
 
     if (!optimizedSteps) {
       logger.warn('Step optimization returned a non-conforming plan');
-      throw BadGatewayError('The optimization service returned an unusable plan');
+      throw BadGatewayError('לא התקבל סדר הכנה תקין. נסו שוב.');
     }
 
     logger.info(
@@ -37,12 +38,8 @@ export async function POST(request: NextRequest) {
 
     return successResponse(optimizedSteps);
   } catch (error) {
-    logger.error({ error }, 'Failed to optimize recipe steps');
-    return handleApiError(error);
+    return aiErrorResponse('optimize-steps', error);
   }
 }
 
-// AI generation is slower than the platform default, and the direct-Gemini
-// fallback path can burn two 45s retry attempts when Google is overloaded
-// (the exact 504 seen in prod on 2026-08-25) — 60s was not enough for it.
-export const maxDuration = 120; // seconds (Vercel)
+export const maxDuration = 60;

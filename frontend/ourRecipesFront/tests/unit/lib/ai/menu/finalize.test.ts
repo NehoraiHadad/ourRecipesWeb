@@ -7,6 +7,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 vi.mock('@/lib/ai/gemini/generate', () => ({ generateJson: vi.fn() }));
+vi.mock('@/lib/ai/gemini/client', () => ({ hasGeminiKey: () => true }));
 vi.mock('@/lib/ai/kie', () => ({ kieGeminiJson: vi.fn() }));
 
 import { generateJson } from '@/lib/ai/gemini/generate';
@@ -46,6 +47,14 @@ describe('finalizeMenuPlan', () => {
     expect(generateJson).not.toHaveBeenCalled();
   });
 
+  it('finishes a direct chat with the same provider under the shared deadline', async () => {
+    vi.mocked(generateJson).mockResolvedValue(JSON.stringify(PLAN));
+    const deadlineMs = Date.now() + 10_000;
+    await finalizeMenuPlan(PREFERENCES, '#5', observed, undefined, { provider: 'gemini', model: 'test' }, deadlineMs);
+    expect(generateJson).toHaveBeenCalledWith(expect.objectContaining({ model: 'test', deadlineMs }));
+    expect(kieGeminiJson).not.toHaveBeenCalled();
+  });
+
   it('falls back to direct Gemini when the KIE call fails', async () => {
     vi.mocked(kieGeminiJson).mockRejectedValue(new Error('KIE down'));
     vi.mocked(generateJson).mockResolvedValue(JSON.stringify(PLAN));
@@ -53,7 +62,9 @@ describe('finalizeMenuPlan', () => {
     const plan = await finalizeMenuPlan(PREFERENCES, 'ארוחת ערב: מתכון 5', observed);
 
     expect(plan).toEqual(PLAN);
-    expect(vi.mocked(generateJson).mock.calls[0][0].schema).toBe(MENU_PLAN_SCHEMA);
+    const direct = vi.mocked(generateJson).mock.calls[0][0];
+    expect(direct.schema).toBe(MENU_PLAN_SCHEMA);
+    expect(vi.mocked(kieGeminiJson).mock.calls[0][0].deadlineMs).toBeLessThan(direct.deadlineMs!);
   });
 
   it('uses the reviewed selection even if the summary loses IDs and refuses to drop courses', async () => {

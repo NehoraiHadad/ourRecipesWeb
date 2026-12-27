@@ -13,6 +13,23 @@ afterEach(() => {
 });
 
 describe('withRetry', () => {
+  it('caps a hanging SDK request and all retries at one absolute deadline', async () => {
+    vi.useFakeTimers();
+    const fn = vi.fn((_signal: AbortSignal) => new Promise<string>(() => {}));
+    const promise = withRetry(fn, { deadlineMs: Date.now() + 100 });
+    const assertion = expect(promise).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(100);
+    await assertion;
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(fn.mock.calls[0][0].aborted).toBe(true);
+  });
+
+  it('skips backoff and preserves rate-limit status when out of time', async () => {
+    const fn = vi.fn().mockRejectedValue(apiError(429));
+    await expect(withRetry(fn, { deadlineMs: Date.now() + 100 })).rejects.toMatchObject({ status: 429 });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a 429 and resolves once the call succeeds', async () => {
     vi.useFakeTimers();
     const fn = vi.fn().mockRejectedValueOnce(apiError(429)).mockResolvedValueOnce('ok');

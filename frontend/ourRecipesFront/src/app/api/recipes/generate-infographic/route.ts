@@ -8,11 +8,11 @@
  * doesn't write anything, so it isn't gated behind edit permission the way
  * the recipe-mutating routes are.
  */
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { NextRequest } from 'next/server';
 import { requireAuth, authErrorResponse } from '@/lib/auth';
 import { generateRecipeInfographic } from '@/lib/services/aiService';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError } from '@/lib/utils/api-errors';
 import { parseBody } from '@/lib/utils/api-validation';
 import { imageRecipeText } from '@/lib/ai/imagePrompts';
 import { logger } from '@/lib/logger';
@@ -38,7 +38,6 @@ export async function POST(request: NextRequest) {
 
     return successResponse({ image_url: imageUrl });
   } catch (error) {
-    log.error({ error }, 'Infographic generation failed');
-    return handleApiError(error);
+    return aiErrorResponse('generate-infographic', error);
   }
 }

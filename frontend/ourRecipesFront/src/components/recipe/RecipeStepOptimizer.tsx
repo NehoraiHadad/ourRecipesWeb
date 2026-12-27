@@ -1,3 +1,4 @@
+import { AI_TIMEOUT, aiErrorMessage } from '@/services/aiFeedback';
 import React, { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Typography } from "@/components/ui/Typography";
@@ -5,9 +6,6 @@ import Spinner from "@/components/ui/Spinner";
 import { FeatureIndicator } from "@/components/ui/FeatureIndicator";
 import { apiService } from "@/services/apiService";
 import type { OptimizedSteps } from "@/lib/recipes/optimizedSteps";
-
-/** Step optimization is an AI call — far slower than the default timeout. */
-const AI_TIMEOUT = 180000;
 
 const OptimizeIcon = () => (
   <svg
@@ -47,7 +45,7 @@ const RecipeStepOptimizer: React.FC<RecipeStepOptimizerProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const optimizeSteps = async () => {
-    if (!recipeText) {
+    if (!recipeText?.trim()) {
       setError("לא נמצא טקסט מתכון לניתוח");
       return;
     }
@@ -62,20 +60,17 @@ const RecipeStepOptimizer: React.FC<RecipeStepOptimizerProps> = ({
       const response = await apiService.post<{ data: OptimizedSteps }>(
         "/api/recipes/optimize-steps",
         { recipeText },
-        { timeout: AI_TIMEOUT }
+        { timeout: AI_TIMEOUT.text }
       );
 
       const plan = response?.data;
-      if (!plan?.optimized_steps) {
+      if (!Array.isArray(plan?.optimized_steps) || !plan.optimized_steps.length || !Array.isArray(plan.prep_ahead_steps)) {
         throw new Error("Invalid response format from server");
       }
 
       setOptimizedSteps(plan);
     } catch (err) {
-      console.error("Optimization error:", err);
-      setError(
-        err instanceof Error ? err.message : "אירעה שגיאה בייעול זמני ההכנה"
-      );
+      setError(aiErrorMessage(err, "אירעה שגיאה בייעול זמני ההכנה. אפשר לנסות שוב."));
     } finally {
       setLoading(false);
     }
@@ -83,8 +78,8 @@ const RecipeStepOptimizer: React.FC<RecipeStepOptimizerProps> = ({
 
   if (loading) {
     return (
-      <div className="flex justify-center items-center p-4">
-        <Spinner />
+      <div role="status" className="flex justify-center items-center p-4">
+        <Spinner message="מתכננים את סדר ההכנה…" />
       </div>
     );
   }
@@ -92,9 +87,7 @@ const RecipeStepOptimizer: React.FC<RecipeStepOptimizerProps> = ({
   return (
     <div className="w-full relative pt-2 pr-2">
       {error && (
-        <Typography variant="body" className="text-red-600 mb-4">
-          {error}
-        </Typography>
+        <p role="alert" className="text-red-700 mb-4">{error}</p>
       )}
 
       {!optimizedSteps && (

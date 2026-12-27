@@ -100,7 +100,7 @@ describe('RecipeStepOptimizer', () => {
     expect(screen.queryByText('הכנות מראש')).not.toBeInTheDocument();
   });
 
-  it('shows the server error when the route rejects a non-conforming plan', async () => {
+  it('shows a localized message when the route rejects a non-conforming plan', async () => {
     postMock.mockRejectedValue(
       new Error('The optimization service returned an unusable plan')
     );
@@ -110,8 +110,8 @@ describe('RecipeStepOptimizer', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('The optimization service returned an unusable plan')
-      ).toBeInTheDocument();
+        screen.getByRole('alert')
+      ).toHaveTextContent('אירעה שגיאה בייעול זמני ההכנה');
     });
 
     // No half-rendered plan, and the user can try again.

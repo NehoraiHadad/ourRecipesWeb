@@ -2,13 +2,13 @@
  * POST /api/recipes/refine
  * AI refinement of recipe based on feedback
  */
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { readTextFields } from '@/lib/ai/gemini/requestText';
 import { NextRequest } from 'next/server';
 import { refineRecipe } from '@/lib/services/aiService';
 import { parseRecipeMessage } from '@/lib/recipes/parser';
 import { serializePreviewFromParsed } from '@/lib/serializers/recipePreview';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 
 export async function POST(request: NextRequest) {
@@ -24,8 +24,7 @@ export async function POST(request: NextRequest) {
     const recipe = serializePreviewFromParsed(parseRecipeMessage(refinedRecipe));
     return successResponse({ message: refinedRecipe, recipe });
   } catch (error) {
-    logger.error({ error }, 'Failed to refine recipe');
-    return handleApiError(error);
+    return aiErrorResponse('refine', error);
   }
 }
 

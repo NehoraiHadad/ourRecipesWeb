@@ -47,6 +47,7 @@ const RecipeDetails: React.FC<RecipeDetailProps> = ({
     isLoading,
     message,
     aiPreview,
+    aiError,
     clearMessage,
     discardAiPreview,
     save,
@@ -107,7 +108,7 @@ const RecipeDetails: React.FC<RecipeDetailProps> = ({
 
         {!isEditing && !aiPreview && (
           <div className="mt-4">
-            <RecipeStepOptimizer recipeText={recipe.raw_content} />
+            <RecipeStepOptimizer key={recipe.raw_content} recipeText={recipe.raw_content} />
           </div>
         )}
 
@@ -119,6 +120,7 @@ const RecipeDetails: React.FC<RecipeDetailProps> = ({
                   <Button
                     variant="primary"
                     onClick={requestReformat}
+                    aria-label="סידור המתכון בעזרת AI"
                     isLoading={isLoading}
                     className="flex items-center gap-2 shadow-warm hover:shadow-lg transition-all"
                   >
@@ -128,6 +130,7 @@ const RecipeDetails: React.FC<RecipeDetailProps> = ({
                   <Button
                     variant="secondary"
                     onClick={onEditStart}
+                    disabled={isLoading}
                     className="shadow-warm hover:shadow-lg transition-all"
                   >
                     <Typography variant="body" className="font-handwriting-amit">עריכה ידנית</Typography>
@@ -135,12 +138,15 @@ const RecipeDetails: React.FC<RecipeDetailProps> = ({
                   <Button
                     variant="secondary"
                     onClick={() => setShowVersionHistory(true)}
+                    disabled={isLoading}
                     className="shadow-warm hover:shadow-lg transition-all"
                   >
                     <Typography variant="body" className="font-handwriting-amit">היסטוריית גרסאות</Typography>
                   </Button>
                 </div>
 
+                {isLoading && !showVersionHistory && <p role="status">מכינים הצעה לסידור המתכון. תוכלו לבדוק אותה לפני השמירה.</p>}
+                {aiError && <p role="alert" className="text-red-700">{aiError} המתכון המקורי נשאר ללא שינוי.</p>}
                 <RecipeInfographic recipeContent={recipe.raw_content} title={title} />
               </div>
             )}

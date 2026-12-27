@@ -57,3 +57,65 @@ describe('Suggested recipe image', () => {
     expect(post.mock.calls.map(call => call[0])).toEqual(['/api/recipes/suggest', '/api/recipes/generate-image', '/api/recipes/generate-image']);
   });
 });
+
+describe('Recipe generation recovery', () => {
+  beforeEach(() => { post.mockReset(); vi.mocked(RecipeService.addRecipe).mockReset(); });
+
+  it('keeps the preferences after an error and shows actionable validation feedback', async () => {
+    const message = 'ההצעה חורגת מ־30 דקות. נסו לבקש מנה פשוטה יותר.';
+    post.mockRejectedValueOnce({ status: 502, data: { error: { statusCode: 502, message } } })
+      .mockResolvedValueOnce(suggestion('עוגה'));
+    render(<MealSuggestionForm />);
+    fireEvent.change(screen.getByLabelText('רכיבים זמינים'), { target: { value: 'קמח' } });
+    fireEvent.click(screen.getByText('קבל הצעת מתכון'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByLabelText('רכיבים זמינים')).toHaveValue('קמח');
+    fireEvent.click(screen.getByText('קבל הצעת מתכון'));
+    await screen.findByText('עוגה');
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0]);
+  });
+
+  it('retains the refinement request and the previous recipe on timeout', async () => {
+    post.mockResolvedValueOnce(suggestion('עוגה')).mockRejectedValueOnce({ status: 504, message: 'private' })
+      .mockResolvedValueOnce(suggestion('עוגה משופרת'));
+    render(<MealSuggestionForm />);
+    fireEvent.click(screen.getByText('קבל הצעת מתכון'));
+    const field = await screen.findByLabelText(/רוצה לשפר/);
+    fireEvent.change(field, { target: { value: 'פחות סוכר' } });
+    fireEvent.click(screen.getByText(/שפר מתכון/));
+    expect(await screen.findByRole('alert')).toHaveTextContent('זמן ההמתנה');
+    expect(field).toHaveValue('פחות סוכר');
+    expect(screen.getByText('עוגה')).toBeVisible();
+    fireEvent.click(screen.getByText(/שפר מתכון/));
+    await screen.findByText('עוגה משופרת');
+    expect(screen.getByText('1/3 שיפורים')).toBeVisible();
+    expect(post.mock.calls[2]).toEqual(post.mock.calls[1]);
+  });
+
+  it('ignores a dismissed suggestion and never starts a photo request for it', async () => {
+    let finish!: (value: unknown) => void;
+    const original = new Promise(resolve => { finish = resolve; });
+    post.mockReturnValueOnce(original).mockResolvedValueOnce(suggestion('עוגה'));
+    suggest();
+    fireEvent.click(screen.getByText('הפסקת המתנה'));
+    fireEvent.click(screen.getByLabelText('הוסף תמונה להצעה'));
+    fireEvent.click(screen.getByText('קבל הצעת מתכון'));
+    await screen.findByText('עוגה');
+    await act(async () => { finish(suggestion('מרק')); await original; });
+    expect(screen.getByText('עוגה')).toBeVisible();
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it('can save without waiting for a skipped photo and ignores its late response', async () => {
+    let finish!: (value: unknown) => void;
+    const photo = new Promise(resolve => { finish = resolve; });
+    post.mockResolvedValueOnce(suggestion('עוגה')).mockReturnValueOnce(photo);
+    suggest();
+    fireEvent.click(await screen.findByText('המשך בלי תמונה'));
+    fireEvent.click(screen.getByText('שמור מתכון'));
+    await screen.findByText(/נשמר בהצלחה/);
+    expect(RecipeService.addRecipe).toHaveBeenCalledWith({ newText: 'עוגה', image: undefined });
+    await act(async () => { finish(generated); await photo; });
+    expect(screen.queryByText(/new.png/)).toBeNull();
+  });
+});

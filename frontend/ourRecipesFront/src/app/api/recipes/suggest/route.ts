@@ -2,6 +2,7 @@
  * POST /api/recipes/suggest
  * AI recipe suggestion based on preferences
  */
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { z } from 'zod';
 import { NextRequest } from 'next/server';
 import { generateRecipeSuggestion } from '@/lib/services/aiService';
@@ -9,7 +10,7 @@ import { normalizeMealTypes } from '@/lib/ai/gemini/prompts';
 import { parseRecipeMessage } from '@/lib/recipes/parser';
 import { serializePreviewFromParsed } from '@/lib/serializers/recipePreview';
 import { successResponse } from '@/lib/utils/api-response';
-import { BadRequestError, handleApiError } from '@/lib/utils/api-errors';
+import { BadRequestError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 
 const mealName = z.string().trim().max(100);
@@ -40,8 +41,7 @@ export async function POST(request: NextRequest) {
     const recipe = serializePreviewFromParsed(parseRecipeMessage(suggestion));
     return successResponse({ message: suggestion, recipe });
   } catch (error) {
-    logger.error({ error }, 'Failed to generate recipe suggestion');
-    return handleApiError(error);
+    return aiErrorResponse('suggest', error);
   }
 }
 

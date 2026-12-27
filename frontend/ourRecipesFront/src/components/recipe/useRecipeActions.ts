@@ -6,15 +6,13 @@
  * `SerializedRecipe` and the restore route is followed by a fresh `GET`. The
  * browser never parses recipe text to refresh what it shows.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { AI_TIMEOUT, aiErrorMessage } from '@/services/aiFeedback';
 import { apiService } from '@/services/apiService';
 import { RecipeService } from '@/services/recipeService';
 import { VersionService } from '@/services/versionService';
 import type { SerializedRecipe } from '@/lib/serializers/recipeTypes';
 import type { RecipeEditPayload } from './RecipeEditForm';
-
-/** AI routes take far longer than the default timeout. */
-const AI_TIMEOUT = 180000;
 
 export function useRecipeActions(initial: SerializedRecipe) {
   const [recipe, setRecipe] = useState<SerializedRecipe>(initial);
@@ -23,13 +21,21 @@ export function useRecipeActions(initial: SerializedRecipe) {
   /** AI text waiting for approval — channel format, not saved yet. */
   const [aiPreview, setAiPreview] = useState<string | null>(null);
 
+  const [aiError, setAiError] = useState('');
+  const reformatRequest = useRef(0);
+
   useEffect(() => {
+    // A slow reformat must never become the next recipe's saveable preview.
+    reformatRequest.current++;
+    setIsLoading(false);
+    setAiError('');
     setRecipe(initial);
     setAiPreview(null);
   }, [initial]);
 
   /** Saves a channel message and adopts the recipe the server parsed from it. */
   const save = async (payload: RecipeEditPayload): Promise<boolean> => {
+    setAiError('');
     setIsLoading(true);
     try {
       const updated = await RecipeService.saveRecipe(recipe.telegram_id, {
@@ -54,22 +60,28 @@ export function useRecipeActions(initial: SerializedRecipe) {
 
   /** Asks the AI to rewrite the message; the answer is previewed, not saved. */
   const requestReformat = async () => {
+    if (isLoading) return;
+    const request = ++reformatRequest.current;
+    setAiError('');
+    setMessage('');
     setIsLoading(true);
     try {
       // `POST /api/recipes/reformat` answers `{ data: { message } }`.
       const response = await apiService.post<{ data: { message: string } }>(
         '/api/recipes/reformat',
         { text: recipe.raw_content },
-        { timeout: AI_TIMEOUT }
+        { timeout: AI_TIMEOUT.text }
       );
 
       const reformatted = response?.data?.message;
-      if (!reformatted) throw new Error('No reformatted text returned');
-      setAiPreview(reformatted);
-    } catch {
-      setMessage('שגיאה בעיבוד המתכון');
+      if (typeof reformatted !== 'string' || !reformatted.trim()) throw new Error('No reformatted text returned');
+      if (request === reformatRequest.current) setAiPreview(reformatted);
+    } catch (reason) {
+      if (request === reformatRequest.current) {
+        setAiError(aiErrorMessage(reason, 'עיבוד המתכון נכשל. אפשר לנסות שוב.'));
+      }
     } finally {
-      setIsLoading(false);
+      if (request === reformatRequest.current) setIsLoading(false);
     }
   };
 
@@ -79,6 +91,7 @@ export function useRecipeActions(initial: SerializedRecipe) {
    * fields live in the row the write just refreshed.
    */
   const restoreVersion = async (versionId: number) => {
+    setAiError('');
     setIsLoading(true);
     try {
       await VersionService.restoreVersion(recipe.telegram_id, versionId);
@@ -99,6 +112,7 @@ export function useRecipeActions(initial: SerializedRecipe) {
     isLoading,
     message,
     aiPreview,
+    aiError,
     clearMessage: () => setMessage(''),
     discardAiPreview: () => setAiPreview(null),
     save,

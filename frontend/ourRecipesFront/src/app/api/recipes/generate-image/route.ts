@@ -4,10 +4,10 @@
  * `docs/architecture/AI_UPGRADE_TASKS.md` §2A). Auth is enforced globally by
  * `src/middleware.ts` for every `/api/**` route.
  */
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { NextRequest } from 'next/server';
 import { generateRecipeImage } from '@/lib/services/aiService';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError } from '@/lib/utils/api-errors';
 import { parseBody } from '@/lib/utils/api-validation';
 import { imageRecipeText } from '@/lib/ai/imagePrompts';
 import { logger } from '@/lib/logger';
@@ -30,7 +30,6 @@ export async function POST(request: NextRequest) {
 
     return successResponse({ image_url: imageUrl });
   } catch (error) {
-    log.error({ error }, 'Failed to generate recipe image');
-    return handleApiError(error);
+    return aiErrorResponse('generate-image', error);
   }
 }
