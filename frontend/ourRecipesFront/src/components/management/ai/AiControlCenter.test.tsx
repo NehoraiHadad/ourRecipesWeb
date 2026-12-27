@@ -4,7 +4,7 @@ import type { Dashboard } from '@/lib/ai/control/types';
 import { apiService } from '@/services/apiService';
 import AiControlCenter from './AiControlCenter';
 
-vi.mock('@/services/apiService', () => ({ apiService: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }));
+vi.mock('@/services/apiService', () => ({ apiService: { get: vi.fn(), put: vi.fn(), delete: vi.fn(), post: vi.fn() } }));
 const get = vi.mocked(apiService.get), post = vi.mocked(apiService.post), put = vi.mocked(apiService.put);
 const dashboard: Dashboard = {
   version: 5, prices: { a: 1.5 }, overrides: {},
@@ -87,6 +87,11 @@ describe('AI control center', () => {
     click('השוואת שני המודלים');
     await screen.findByText('מתכון מוכן');
     expect(screen.getByText(/שירות עמוס/)).toBeVisible();
+    expect(screen.getByText('$0.0015')).toBeVisible();
+    const quality = screen.getByLabelText('דירוג איכות אישי · KIE · Alpha');
+    change(quality, '4');
+    expect(quality).toHaveValue('4');
+    expect(screen.queryByLabelText('דירוג איכות אישי · Google · Beta')).toBeNull();
     expect(post.mock.calls[1][1]).toEqual({ models: ['a', 'b'], text: 'מרק ירקות' });
     expect(put).not.toHaveBeenCalled();
   });
@@ -125,5 +130,93 @@ describe('AI control center', () => {
     click('שמירת שינויים');
     await screen.findByText(/ההגדרות נשמרו/);
     expect(put.mock.calls[0][1].prices).toEqual({ b: 0 });
+  });
+});
+
+describe('Model catalog', () => {
+  const id = 'gemini:gemini-4-flash';
+  const discovery = {
+    ids: [id], checkedAt: '2026-01-01T12:00:00Z', warnings: [],
+    lifecycle: { a: { status: 'scheduled', date: '2027-01-01', source: 'https://example.org', replacement: id } }
+  };
+  const activated = {
+    ...dashboard, discovery, custom: [{ id, capability: 'recipe', verifiedAt: discovery.checkedAt }],
+    models: [...dashboard.models, { id, provider: 'gemini', label: 'Flash', available: true, capabilities: ['recipe'] }],
+    tasks: dashboard.tasks.map(task => task.id === 'reformat' ? { ...task, primaryOptions: [...task.primaryOptions, id] } : task)
+  };
+
+  it('highlights affected defaults and inspects alternatives without activating them before an explicit probe', async () => {
+    get.mockResolvedValueOnce({ data: { ...dashboard, discovery } });
+    post.mockResolvedValueOnce({ data: activated });
+    await open();
+    const alerts = screen.getByRole('complementary', { name: 'התראות תמיכה' });
+    expect(alerts).toHaveTextContent('2027-01-01');
+    expect(alerts).toHaveTextContent('סידור');
+    const primary = screen.getByLabelText('מודל ראשי · סידור');
+    expect(within(primary).queryByText(/Flash/)).toBeNull();
+    fireEvent.click(within(alerts).getByRole('button', { name: /בחינת החלופה/ }));
+    expect(screen.getByRole('searchbox')).toHaveValue(id);
+    expect(post).not.toHaveBeenCalled();
+    click('בדיקה בתשלום והוספת יכולת');
+    await screen.findByText(/המודל זמין לבחירה/);
+    expect(post).toHaveBeenCalledWith('/api/manage/ai/models', { id, capability: 'recipe' }, { timeout: 135000 });
+    click('מודלים');
+    expect(within(primary).getByText(/Flash/)).toBeTruthy();
+    expect(primary).toHaveValue('a');
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('supports manual model IDs, validates capabilities and protects a draft when probing fails', async () => {
+    await open();
+    change(screen.getByLabelText('מודל ראשי · סידור'), 'b');
+    click('קטלוג מודלים');
+    change(screen.getByRole('searchbox'), 'https://example.org');
+    expect(screen.queryByText('בדיקה בתשלום והוספת יכולת')).toBeNull();
+    change(screen.getByRole('searchbox'), id);
+    expect(screen.getByRole('button', { name: 'בדיקה בתשלום והוספת יכולת' })).toBeDisabled();
+    click('ביטול שינויים');
+    change(screen.getByLabelText('יכולת לבדיקה'), 'steps');
+    post.mockRejectedValueOnce({ status: 502 });
+    click('בדיקה בתשלום והוספת יכולת');
+    await screen.findByRole('alert');
+    expect(post.mock.calls[0][1]).toEqual({ id, capability: 'steps' });
+    expect(screen.getByRole('searchbox')).toHaveValue(id);
+    click('מודלים');
+    expect(within(screen.getByLabelText('מודל ראשי · סידור')).queryByText(/Flash/)).toBeNull();
+  });
+
+  it('shows known and unknown support and blocks other paid actions during a recheck', async () => {
+    get.mockResolvedValueOnce({ data: { ...activated, discovery: {
+      ...discovery, lifecycle: { [id]: { status: 'active', source: 'https://example.org' } }
+    } } });
+    let finish!: (result: unknown) => void;
+    const probe = new Promise(resolve => { finish = resolve; });
+    post.mockReturnValueOnce(probe);
+    await open();
+    click('קטלוג מודלים');
+    change(screen.getByRole('searchbox'), 'gemini:gemini-test');
+    expect(screen.getByText('מצב התמיכה במודל אינו ידוע.')).toBeVisible();
+    change(screen.getByRole('searchbox'), id);
+    expect(screen.getByText(/לא פורסם מועד לסיום התמיכה/)).toBeVisible();
+    click('בדיקת יכולת בתשלום');
+    click('בדיקה והשוואה');
+    expect(screen.getByRole('button', { name: 'בדיקת חיבור למודל א׳' })).toBeDisabled();
+    await act(async () => { finish({ data: activated }); await probe; });
+    expect(screen.getByRole('button', { name: 'בדיקת חיבור למודל א׳' })).toBeEnabled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes only a confirmed custom capability', async () => {
+    get.mockResolvedValueOnce({ data: activated });
+    vi.mocked(apiService.delete).mockResolvedValueOnce({ data: dashboard });
+    await open();
+    click('קטלוג מודלים');
+    click('הסרת יכולת');
+    expect(apiService.delete).not.toHaveBeenCalled();
+    click('אישור הסרה');
+    await screen.findByText('היכולת הוסרה.');
+    expect(apiService.delete).toHaveBeenCalledWith('/api/manage/ai/models', expect.objectContaining({
+      body: JSON.stringify({ id, capability: 'recipe' })
+    }));
   });
 });

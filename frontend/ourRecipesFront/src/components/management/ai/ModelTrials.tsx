@@ -3,18 +3,25 @@ import { Button } from '@/components/ui/Button';
 import type { Dashboard, Trial } from '@/lib/ai/control/types';
 import { AI_TIMEOUT, aiErrorMessage } from '@/services/aiFeedback';
 import { apiService } from '@/services/apiService';
+import { money } from './Usage';
 import { field, modelName, ModelSelect } from './ModelSettings';
 
 const sample = 'לביבות בטטה ל־4 סועדים. מועכים שתי בטטות מבושלות, מערבבים עם ביצה, שלוש כפות קמח וקורט מלח. יוצרים שמונה לביבות ואופים על נייר אפייה ב־200 מעלות במשך 20 דקות. הופכים באמצע האפייה.';
 
-export default function ModelTrials({ dashboard, onComplete }: { dashboard: Dashboard; onComplete: () => void }) {
+export default function ModelTrials({ dashboard, onComplete, onBusy }: {
+  dashboard: Dashboard; onComplete: () => void; onBusy: (busy: boolean) => void;
+}) {
   const { models } = dashboard;
   const task = dashboard.tasks.find(item => item.id === 'reformat');
   const ids = task?.primaryOptions.filter(id => models.find(item => item.id === id)?.available) ?? [];
   const current = dashboard.overrides.reformat ?? task?.defaults;
   const initial = current && ids.includes(current.primary) ? current.primary : ids[0];
-  const [first, setFirst] = useState(initial);
-  const [second, setSecond] = useState(ids.find(id => id !== initial));
+  const [selectedA, setFirst] = useState(initial);
+  const [selectedB, setSecond] = useState(ids.find(id => id !== initial));
+  // The catalog can change without closing the comparison screen.
+  const first = ids.includes(selectedA) ? selectedA : initial;
+  const second = selectedB && ids.includes(selectedB) && selectedB !== first
+    ? selectedB : ids.find(id => id !== first);
   const [text, setText] = useState(sample);
   const [results, setResults] = useState<Trial[]>([]);
   const [error, setError] = useState('');
@@ -22,6 +29,7 @@ export default function ModelTrials({ dashboard, onComplete }: { dashboard: Dash
 
   async function run(compare: boolean) {
     if (pending || !first || (compare && (!second || first === second || !text.trim() || text.trim().length > 12000))) return;
+    onBusy(true);
     setPending(compare ? 'comparison' : 'connection');
     clear();
     try {
@@ -34,6 +42,7 @@ export default function ModelTrials({ dashboard, onComplete }: { dashboard: Dash
       setError(aiErrorMessage(reason, 'הבדיקה נכשלה. בדקו את החיבור ונסו שוב.'));
     } finally {
       setPending(null);
+      onBusy(false);
     }
   }
 
@@ -75,6 +84,10 @@ export default function ModelTrials({ dashboard, onComplete }: { dashboard: Dash
       </fieldset>
       {pending && <p role="status" className="mt-4">{pending === 'connection' ? 'בודקים את החיבור…' : 'ממתינים לשתי התשובות…'}</p>}
       {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
+      {results.length === 2 && <p className="mt-5 rounded-xl bg-primary-50 p-3 text-sm leading-6">
+        בהשוואת האיכות בדקו אם הכמויות, הטמפרטורות וסדר ההכנה נשמרו, אם העברית ברורה ואם נוספו פרטים שלא היו במקור.
+        הדירוג אישי, נשאר במסך הזה ומתאפס בבדיקה הבאה. אומדן העלות מבוסס על התעריף השמור כעת.
+      </p>}
       {!!results.length && <div aria-live="polite" className={'mt-6 grid gap-4 ' + (results.length > 1 ? 'md:grid-cols-2' : '')}>
         {results.map(trial => (
           <article className="min-w-0 rounded-xl bg-secondary-50 p-4 [overflow-wrap:anywhere]" key={trial.model}>
@@ -82,7 +95,17 @@ export default function ModelTrials({ dashboard, onComplete }: { dashboard: Dash
             <p className={'mt-2 font-medium ' + (trial.error ? 'text-red-700' : 'text-primary-900')}>
               {trial.error || 'הבדיקה הצליחה'} · {(trial.durationMs / 1000).toFixed(2)} שניות
             </p>
+            <p className="mt-1 text-sm text-secondary-700">עלות משוערת לניסיון · {dashboard.prices[trial.model] == null
+              ? 'אין תעריף' : <bdi>{money(dashboard.prices[trial.model] / 1000)}</bdi>}</p>
             {trial.output && <p className="mt-4 whitespace-pre-wrap leading-7">{trial.output}</p>}
+            {results.length === 2 && trial.output && <label className="mt-4 grid gap-1 text-sm">
+              דירוג איכות אישי
+              <select className={field} defaultValue="" aria-label={'דירוג איכות אישי · ' + modelName(models, trial.model)}>
+                <option value="">ללא דירוג</option>
+                {['חלשה', 'דורשת תיקונים', 'סבירה', 'טובה', 'מצוינת'].map((label, i) =>
+                  <option value={i + 1} key={label}>{i + 1} · {label}</option>)}
+              </select>
+            </label>}
           </article>
         ))}
       </div>}

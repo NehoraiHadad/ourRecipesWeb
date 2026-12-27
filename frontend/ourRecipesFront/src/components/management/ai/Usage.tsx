@@ -6,7 +6,7 @@ import { field, modelName } from './ModelSettings';
 const usd = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6
 });
-const money = (value: number) => value > 0 && value < 0.000001 ? '< $0.000001' : usd.format(value);
+export const money = (value: number) => value > 0 && value < 0.000001 ? '< $0.000001' : usd.format(value);
 
 export type Rates = Record<string, string>;
 export function invalidRate(value: string) {

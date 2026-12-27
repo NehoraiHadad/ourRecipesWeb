@@ -80,7 +80,8 @@ export async function kieChatText({
     stream: false,
     instructions,
     input,
-    reasoning: { effort: reasoningEffort },
+    // Earlier GPT families reject the Responses reasoning option.
+    ...(Number(/^gpt-(\d+)/.exec(model)?.[1]) >= 5 ? { reasoning: { effort: reasoningEffort } } : {}),
     ...(schema ? { text: { format: { type: 'json_schema', name: 'response', strict: true, schema } } } : {})
   }, deadlineMs);
 

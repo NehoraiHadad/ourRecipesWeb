@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BadRequestError } from '@/lib/utils/api-errors';
 import { classifyAiError } from '@/lib/ai/apiError';
 import { adminRequest } from '@/lib/ai/control/admin';
+import { readSettings, getSnapshot } from '@/lib/ai/control/store';
 import { catalog, toPlan } from '@/lib/ai/control/catalog';
 import { withTrial } from '@/lib/ai/control/runtime';
 import type { Trial } from '@/lib/ai/control/types';
@@ -31,7 +32,8 @@ export function POST(request: NextRequest) {
   return adminRequest(request, async () => {
     const parsed = trialSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) throw BadRequestError('בחרו מודל לבדיקה או שני מודלים ומתכון להשוואה.');
-    const { models, tasks } = catalog();
+    const [settings, snapshot] = await Promise.all([readSettings(), getSnapshot()]);
+    const { models, tasks } = catalog(settings.custom, snapshot?.lifecycle);
     const options = tasks.find(task => task.id === 'reformat')!.primaryOptions;
     const ids = parsed.data.models;
     if (new Set(ids).size !== ids.length || ids.some(id =>

@@ -7,12 +7,14 @@ import type { Dashboard, Settings } from '@/lib/ai/control/types';
 import { apiService } from '@/services/apiService';
 import { aiErrorMessage } from '@/services/aiFeedback';
 import ModelSettings from './ModelSettings';
+import ModelCatalog, { type CatalogAction } from './ModelCatalog';
+import { SupportAlerts } from './ModelSupport';
 import ModelTrials from './ModelTrials';
 import Usage, { invalidRate, type Rates } from './Usage';
 
 const endpoint = '/api/manage/ai';
 const read = () => apiService.get<{ data: Dashboard }>(endpoint, { timeout: 30000 });
-const sections = ['מודלים', 'בדיקה והשוואה', 'שימוש ועלויות'];
+const sections = ['מודלים', 'בדיקה והשוואה', 'שימוש ועלויות', 'קטלוג מודלים'];
 
 export default function AiControlCenter() {
   const [dashboard, setDashboard] = useState<Dashboard>();
@@ -44,8 +46,10 @@ function Editor({ initial }: { initial: Dashboard }) {
   const [dashboard, setDashboard] = useState(initial);
   const [overrides, setOverrides] = useState(initial.overrides);
   const [rates, setRates] = useState(() => priceInputs(initial));
+  const [trialBusy, setTrialBusy] = useState(false);
+  const [modelId, setModelId] = useState('');
   const [section, setSection] = useState(0);
-  const [pending, setPending] = useState<'refresh' | 'save' | 'reload' | null>(null);
+  const [pending, setPending] = useState<'refresh' | 'save' | 'reload' | 'catalog' | null>(null);
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState('');
@@ -102,8 +106,36 @@ function Editor({ initial }: { initial: Dashboard }) {
     }
   }
 
+  function inspect(id: string) {
+    setModelId(id);
+    setSection(3);
+  }
+
+  async function changeCatalog(action: CatalogAction) {
+    if (pending || dirty || conflict || trialBusy) return;
+    setPending('catalog');
+    setNotice('');
+    setError('');
+    try {
+      const url = endpoint + '/models';
+      const { data } = 'remove' in action && action.remove
+        ? await apiService.delete<{ data: Dashboard }>(url, {
+            body: JSON.stringify({ id: action.id, capability: action.capability }),
+            headers: { 'Content-Type': 'application/json' }, timeout: 30000
+          })
+        : await apiService.post<{ data: Dashboard }>(url, action, { timeout: 135000 });
+      reset(data);
+      setNotice('refresh' in action ? 'הקטלוג עודכן.' : action.remove ? 'היכולת הוסרה.' : 'הבדיקה הצליחה. המודל זמין לבחירה בלשונית מודלים.');
+    } catch (reason) {
+      setError(aiErrorMessage(reason, 'עדכון הקטלוג נכשל. בדקו את מצב המודל לפני ניסיון נוסף.'));
+    } finally {
+      setPending(null);
+    }
+  }
+
   return <>
-    <nav className="mb-4 grid grid-cols-3 rounded-xl bg-secondary-100 p-1" aria-label="מרכז הבקרה">
+    <SupportAlerts dashboard={dashboard} inspect={inspect} />
+    <nav className="mb-4 grid grid-cols-2 sm:grid-cols-4 rounded-xl bg-secondary-100 p-1" aria-label="מרכז הבקרה">
       {sections.map((title, index) => <button key={title} type="button" aria-pressed={index === section}
         className="min-h-11 rounded-lg px-1 text-sm font-medium text-secondary-700 transition-colors hover:text-primary-900 aria-pressed:bg-white aria-pressed:text-primary-900 aria-pressed:shadow-sm sm:text-base"
         onClick={() => setSection(index)}>{title}</button>)}
@@ -118,14 +150,20 @@ function Editor({ initial }: { initial: Dashboard }) {
           setNotice('');
         }} />
       </fieldset>
-      <div hidden={section !== 1}>
-        <ModelTrials dashboard={dashboard} onComplete={refreshTrialMetrics} />
-      </div>
+      <fieldset hidden={section !== 1} disabled={pending === 'catalog'} className="min-w-0">
+        {pending === 'catalog' && <p role="status">המתינו לסיום עדכון הקטלוג לפני בדיקה נוספת.</p>}
+        <ModelTrials dashboard={dashboard} onComplete={refreshTrialMetrics} onBusy={setTrialBusy} />
+      </fieldset>
       <fieldset hidden={section !== 2} className="min-w-0" disabled={!!pending}>
         <Usage dashboard={dashboard} rates={rates} onPrice={(id, value) => {
           setRates({ ...rates, [id]: value });
           setNotice('');
         }} refresh={() => update('refresh')} loading={pending === 'refresh'} />
+      </fieldset>
+      <fieldset hidden={section !== 3} className="min-w-0" disabled={!!pending || trialBusy}>
+        {trialBusy && <p role="status">המתינו לסיום בדיקת המודלים לפני שינוי הקטלוג.</p>}
+        <ModelCatalog dashboard={dashboard} value={modelId} inspect={inspect} run={changeCatalog}
+          busy={pending === 'catalog'} locked={dirty || conflict || !!pending} />
       </fieldset>
     </div>
     {(dirty || notice || error || conflict) && <div className="sticky bottom-0 z-10 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-secondary-200 bg-white p-3 shadow-lg">

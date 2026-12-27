@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 import { authErrorResponse, requireEditPermission } from '@/lib/auth';
 import { BadRequestError, ForbiddenError } from '@/lib/utils/api-errors';
 import { aiErrorResponse } from '../apiError';
+import { directory } from './directory';
 import { catalog } from './catalog';
 import { metrics, readSettings, saveSettings } from './store';
 import { tasks, type Dashboard, type Settings } from './types';
@@ -30,17 +31,17 @@ const schema = z.strictObject({
   prices: z.record(id, z.number().min(0).max(100000))
 });
 
-export async function dashboard(): Promise<Dashboard> {
-  const settings = await readSettings();
-  return { ...settings, ...catalog(), metrics: await metrics(settings.prices) };
+export async function dashboard(force = false): Promise<Dashboard> {
+  const [settings, discovery] = await Promise.all([readSettings(), directory(force)]);
+  return { ...settings, ...catalog(settings.custom, discovery.lifecycle), discovery, metrics: await metrics(settings.prices) };
 }
 
 export async function updateSettings(input: unknown) {
   const parsed = schema.safeParse(input);
   if (!parsed.success) throw BadRequestError('בדקו את בחירת המודלים ואת המחירים.');
   const settings: Settings = parsed.data;
-  const { models, tasks } = catalog();
-  const saved = await readSettings();
+  const [saved, discovery] = await Promise.all([readSettings(), directory()]);
+  const { models, tasks } = catalog(saved.custom, discovery.lifecycle);
   const enabled = (key: string) => models.some(model => model.id === key && model.available);
   for (const task of tasks) {
     const choice = settings.overrides[task.id];
@@ -55,7 +56,7 @@ export async function updateSettings(input: unknown) {
     }
   }
   const known = new Set(models.map(model => model.id));
-  if (Object.keys(settings.prices).some(key => !known.has(key))) {
+  if (Object.keys(settings.prices).some(key => !known.has(key) && settings.prices[key] !== saved.prices[key])) {
     throw BadRequestError('אפשר לקבוע מחיר למודל מהרשימה בלבד.');
   }
   await saveSettings(settings);

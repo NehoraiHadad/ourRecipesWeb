@@ -18,3 +18,13 @@ CREATE TABLE IF NOT EXISTS ai_usage (
   duration_ms bigint NOT NULL,
   PRIMARY KEY(day, task, model, trial)
 );
+
+-- The model registry shares the settings version, so editing a stale tab
+-- cannot re-enable a capability that another administrator removed.
+ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS verified jsonb NOT NULL DEFAULT '[]';
+
+-- Catalog refreshes neither change active routes nor invalidate open drafts.
+CREATE TABLE IF NOT EXISTS ai_discovery (
+  id integer PRIMARY KEY CHECK (id = 1),
+  snapshot jsonb NOT NULL
+);

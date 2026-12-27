@@ -1,6 +1,7 @@
 import { GEMINI_TEXT_FALLBACK_MODEL, getModelFor, type AiModelAssignment } from '../models';
 import { getKieImageModel, getKieInfographicModel } from '../kie/models';
-import { tasks, type Model, type Task, type TaskInfo, type Choice, type ModelPlan } from './types';
+import { capabilities, taskCapability } from './families';
+import { type Verified, type Lifecycle, tasks, type Model, type Task, type TaskInfo, type Choice, type ModelPlan } from './types';
 
 const luna = 'kie:gpt-5-6-luna';
 const proxy = 'kie:gemini-3-8-flash';
@@ -31,15 +32,23 @@ export function modelId({ provider, model }: AiModelAssignment) {
   return provider + ':' + model;
 }
 
-function assignment(id: string): AiModelAssignment {
+export function assignment(id: string): AiModelAssignment {
   const provider = id.startsWith('kie:') ? 'kie' : 'gemini';
   return { provider, model: id.slice(provider.length + 1) };
 }
 
-function available(id: string) {
-  if (id.startsWith('kie:')) return !!process.env.KIE_API_KEY?.trim();
-  return !!(process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim() ||
-    (id === infographicBackup && process.env.GOOGLE_API_KEY_NANO_BANANA?.trim()));
+export function availableProviders() {
+  const gemini = !!(process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim());
+  return {
+    kie: !!process.env.KIE_API_KEY?.trim(), gemini,
+    googleImage: gemini || !!process.env.GOOGLE_API_KEY_NANO_BANANA?.trim()
+  };
+}
+
+export function available(id: string) {
+  const keys = availableProviders();
+  return id.startsWith('kie:') ? keys.kie :
+    capabilities(id).includes('infographic') ? keys.googleImage : keys.gemini;
 }
 
 export function defaults(task: Task): Choice {
@@ -62,17 +71,34 @@ export function toPlan(choice: Choice): ModelPlan {
   };
 }
 
-export function catalog() {
+export function catalog(custom: Verified[] = [], lifecycle: Record<string, Lifecycle> = {}) {
   const ids = new Set(Object.keys(labels));
   const entries: TaskInfo[] = tasks.map(id => {
-    const [label, primaryOptions, fallbackOptions] = options[id];
+    const [label, primary, fallback] = options[id];
+    const primaryOptions = new Set(primary);
+    const fallbackOptions = new Set(fallback);
+    for (const row of custom) {
+      if (row.capability !== taskCapability[id] || !capabilities(row.id).includes(row.capability)) continue;
+      if (id === 'infographic') {
+        // Image tasks run via KIE jobs. Only the infographic backup uses Google directly.
+        (row.id.startsWith('kie:') ? primaryOptions : fallbackOptions).add(row.id);
+      } else {
+        primaryOptions.add(row.id);
+        if (fallback.length) fallbackOptions.add(row.id);
+      }
+      ids.add(row.id);
+    }
     const choice = defaults(id);
     ids.add(choice.primary);
     if (choice.fallback) ids.add(choice.fallback);
-    return { id, label, defaults: choice, primaryOptions, fallbackOptions };
+    return { id, label, defaults: choice, primaryOptions: Array.from(primaryOptions), fallbackOptions: Array.from(fallbackOptions) };
   });
   const models: Model[] = Array.from(ids, id => ({
-    id, label: labels[id] ?? assignment(id).model, provider: assignment(id).provider, available: available(id)
+    id, label: labels[id] ?? assignment(id).model, provider: assignment(id).provider,
+    available: available(id) && lifecycle[id]?.status !== 'retired', builtin: id in labels,
+    capabilities: Array.from(new Set(entries.filter(entry =>
+      entry.primaryOptions.includes(id) || entry.fallbackOptions.includes(id)
+    ).map(entry => taskCapability[entry.id])))
   }));
-  return { tasks: entries, models };
+  return { tasks: entries, models, availableProviders: availableProviders() };
 }

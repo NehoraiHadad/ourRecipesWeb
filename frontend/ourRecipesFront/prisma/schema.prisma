@@ -374,6 +374,7 @@ model RecipeTimerPush {
 }
 
 model AiSettings {
+  verified  Json @default("[]")
   id        Int  @id
   version   Int  @default(0)
   overrides Json @default("{}")
@@ -393,4 +394,11 @@ model AiUsage {
 
   @@id([day, task, model, trial])
   @@map("ai_usage")
+}
+
+model AiDiscovery {
+  id       Int  @id
+  snapshot Json
+
+  @@map("ai_discovery")
 }
