@@ -11,6 +11,7 @@
  * ids use dashes (`gemini-3-8-flash`), not dots.
  */
 import type { Schema } from '@google/genai';
+import { assertGeminiComplete } from '../gemini/completion';
 import { logger } from '@/lib/logger';
 import { requestKieText } from './textRequest';
 import { KieApiError } from './client';
@@ -27,7 +28,8 @@ export interface KieGeminiJsonOptions {
 }
 
 interface KieGeminiResponseBody {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+  promptFeedback?: { blockReason?: string };
+  candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
   usageMetadata?: { thoughtsTokenCount?: number; candidatesTokenCount?: number };
   credits_consumed?: number;
   error?: { code?: number };
@@ -52,6 +54,7 @@ export async function kieGeminiJson({ model, prompt, schema, deadlineMs }: KieGe
     }, deadlineMs
   );
 
+  assertGeminiComplete(body);
   const text = (body.candidates?.[0]?.content?.parts ?? [])
     .filter(part => !part.thought && typeof part.text === 'string')
     .map(part => part.text).join('');

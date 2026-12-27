@@ -1,41 +1,17 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { useAuth } from "../../../hooks/useAuth";
-import RecipeManagement from "../../../components/RecipeManagement";
-import Spinner from "@/components/ui/Spinner";
+import Link from "next/link";
+import RecipeManagement from "@/components/RecipeManagement";
+import { SparklesIcon } from "@/components/ui/icons";
 
 export default function ManagePage() {
-  const router = useRouter();
-  const { isAuthenticated, canEdit, isLoading } = useAuth("/", false);
-
-  useEffect(() => {
-    if (!isLoading && (!isAuthenticated || !canEdit)) {
-      router.push("/");
-    }
-  }, [isAuthenticated, canEdit, isLoading, router]);
-
-  if (isLoading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <Spinner message="מאמת הרשאות..." />
-      </div>
-    );
-  }
-
-  if (!isAuthenticated || !canEdit) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <Spinner message="חוזר לדף הבית..." />
-      </div>
-    );
-  }
-
   return (
     <div className="flex flex-col h-full">
-      <div className="p-4 border-b bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b bg-white">
         <h1 className="text-xl font-bold">ניהול מתכונים</h1>
+        <Link href="/manage/ai" className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary-50 px-3 font-medium text-primary-900 hover:bg-primary-100">
+          <SparklesIcon size="sm" /> מרכז AI
+        </Link>
       </div>
       <div className="flex-1 overflow-hidden">
         <RecipeManagement />

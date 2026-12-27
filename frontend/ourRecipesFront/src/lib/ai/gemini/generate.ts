@@ -3,6 +3,7 @@
  * timeout via `withRetry`. Callers own prompts and response parsing.
  */
 import type { GenerateContentConfig, Schema } from '@google/genai';
+import { assertGeminiComplete } from './completion';
 import { observeGemini } from './observe';
 import { getGemini } from './client';
 import { withRetry } from './retry';
@@ -23,6 +24,7 @@ export async function generateText({ model, prompt, config, deadlineMs }: Genera
       config: { ...config, abortSignal: signal }
     }), { deadlineMs }
   ));
+  assertGeminiComplete(response);
   return response.text ?? '';
 }
 

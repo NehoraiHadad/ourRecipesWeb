@@ -3,6 +3,11 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+vi.mock('@/lib/ai/control/runtime', () => ({
+  runAttempt: vi.fn((_task, _assignment, work) => work()),
+  resolvePlan: vi.fn()
+}));
+import { runAttempt, resolvePlan } from '@/lib/ai/control/runtime';
 vi.mock('@/lib/ai/kie', () => ({
   createTask: vi.fn(),
   pollTaskResult: vi.fn(),
@@ -25,6 +30,7 @@ const storeGeneratedImageMock = vi.mocked(storeGeneratedImage);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(resolvePlan).mockResolvedValue({ primary: { provider: 'kie', model: 'gpt-image-2-text-to-image' } });
 });
 
 describe('generateRecipeImage', () => {
@@ -35,6 +41,7 @@ describe('generateRecipeImage', () => {
 
     const url = await generateRecipeImage('כותרת: עוגת שוקולד\nרשימת מצרכים:\n- קמח');
 
+    expect(runAttempt).toHaveBeenCalledWith('image', expect.objectContaining({ provider: 'kie' }), expect.any(Function));
     expect(url).toBe('https://blob.vercel-storage.com/recipes/image-T1-abc.jpg');
     expect(createTaskMock).toHaveBeenCalledWith(
       'gpt-image-2-text-to-image',

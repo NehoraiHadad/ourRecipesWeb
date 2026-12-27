@@ -8,6 +8,7 @@
  * loop that dispatches every tool call, a self-review step, and a typed plan
  * from a response schema instead of a regex over prose.
  */
+import { resolvePlan } from '@/lib/ai/control/runtime';
 import { logger } from '@/lib/logger';
 import { runMenuAgent } from './agent';
 import { finalizeMenuPlan } from './finalize';
@@ -22,9 +23,12 @@ export async function generateMenuPreview(preferences: MenuPreferences): Promise
   // The client disconnects at 240s. Reserve 50s for structured output and
   // 20s for database access and transport, across all retries and providers.
   const deadlineMs = Date.now() + 220_000;
+  const routing = await resolvePlan('menu_agent');
   const { candidates, reviewed, conclusion, iterations, assignment } =
-    await runMenuAgent(preferences, deadlineMs - 50_000);
-  const plan = await finalizeMenuPlan(preferences, conclusion, candidates, reviewed, assignment, deadlineMs);
+    await runMenuAgent(preferences, routing, deadlineMs - 50_000);
+  // Once the primary fails, keep the rest of this request on the backup.
+  const conversion = assignment === routing.primary ? routing : { primary: assignment };
+  const plan = await finalizeMenuPlan(preferences, conclusion, candidates, reviewed, conversion, deadlineMs);
 
   logger.info(
     {

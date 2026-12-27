@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+vi.mock('@/lib/ai/control/store', () => ({ readSettings: vi.fn(), recordAttempt: vi.fn() }));
 vi.mock('@/lib/ai/kie', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/ai/kie')>()),
   kieChatText: vi.fn(),
@@ -16,6 +17,9 @@ vi.mock('@/lib/ai/kie', async (importOriginal) => ({
 }));
 vi.mock('@/lib/ai/gemini/generate', () => ({ generateText: vi.fn(), generateJson: vi.fn() }));
 
+import { readSettings, recordAttempt } from '@/lib/ai/control/store';
+import { withTrial } from '@/lib/ai/control/runtime';
+import { contentBlocked } from '@/lib/ai/gemini/completion';
 import { kieChatText, kieGeminiJson } from '@/lib/ai/kie';
 import { generateJson } from '@/lib/ai/gemini/generate';
 import { GEMINI_TEXT_FALLBACK_MODEL } from '@/lib/ai/models';
@@ -52,6 +56,8 @@ const ENV_KEYS = ['AI_MODEL_REFORMAT', 'AI_MODEL_SUGGEST', 'AI_MODEL_REFINE', 'A
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(readSettings).mockResolvedValue({ version: 0, overrides: {}, prices: {} });
+  vi.stubEnv('KIE_API_KEY', 'test');
   vi.stubEnv('GOOGLE_API_KEY', undefined);
   vi.stubEnv('GEMINI_API_KEY', undefined);
   for (const key of ENV_KEYS) delete process.env[key];
@@ -60,6 +66,59 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   for (const key of ENV_KEYS) delete process.env[key];
+});
+
+describe('routing and validation in the control runtime', () => {
+  it('recovers through GPT after invalid direct Gemini output and records both outcomes', async () => {
+    const primary = 'gemini:gemini-3.8-flash';
+    const fallback = 'kie:gpt-5-6-luna';
+    vi.mocked(readSettings).mockResolvedValue({
+      version: 1, overrides: { reformat: { primary, fallback } }, prices: {}
+    });
+    generateJsonMock.mockResolvedValue('{"title":"partial"}');
+    kieChatTextMock.mockResolvedValue(RECIPE_JSON);
+    await expect(reformatRecipe('מקור פרטי')).resolves.toBe(EXPECTED_TEXT);
+    const google = generateJsonMock.mock.calls[0][0];
+    const gpt = kieChatTextMock.mock.calls[0][0];
+    expect(google.config?.systemInstruction).toEqual(gpt.instructions);
+    expect(gpt.instructions).not.toContain('מקור פרטי');
+    expect(JSON.parse(gpt.input)).toEqual({ recipe: 'מקור פרטי' });
+    expect(google.prompt).toContain(gpt.input);
+    expect(recordAttempt).toHaveBeenNthCalledWith(1, 'reformat', primary, false, false, expect.any(Number));
+    expect(recordAttempt).toHaveBeenNthCalledWith(2, 'reformat', fallback, false, true, expect.any(Number));
+  });
+
+  it('can retry on a different model within KIE', async () => {
+    vi.mocked(readSettings).mockResolvedValue({
+      version: 1, prices: {}, overrides: { suggest: { primary: 'kie:gpt-5-6-luna', fallback: 'kie:gemini-3-8-flash' } }
+    });
+    kieChatTextMock.mockRejectedValue(new Error('upstream failure'));
+    kieGeminiJsonMock.mockResolvedValue(RECIPE_JSON);
+    await expect(generateRecipeSuggestion({})).resolves.toBe(EXPECTED_TEXT);
+    expect(kieGeminiJsonMock.mock.calls[0][0].prompt).toContain('צרו מתכון');
+    expect(generateJsonMock).not.toHaveBeenCalled();
+  });
+
+  it('does not re-submit blocked content to another provider', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', 'test');
+    kieChatTextMock.mockRejectedValue(contentBlocked());
+    await expect(reformatRecipe('recipe')).rejects.toMatchObject({ statusCode: 422 });
+    expect(generateJsonMock).not.toHaveBeenCalled();
+    expect(recordAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps comparison failures separate from simultaneous live requests', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', 'test');
+    kieGeminiJsonMock.mockResolvedValue('not valid');
+    kieChatTextMock.mockResolvedValue(RECIPE_JSON);
+    const trial = withTrial({ provider: 'kie', model: 'gemini-3-8-flash' }, () => reformatRecipe('trial'));
+    const live = reformatRecipe('live');
+    await expect(trial).rejects.toMatchObject({ statusCode: 502 });
+    await expect(live).resolves.toBe(EXPECTED_TEXT);
+    expect(generateJsonMock).not.toHaveBeenCalled();
+    expect(recordAttempt).toHaveBeenCalledWith('reformat', 'kie:gemini-3-8-flash', true, false, expect.any(Number));
+    expect(recordAttempt).toHaveBeenCalledWith('reformat', 'kie:gpt-5-6-luna', false, true, expect.any(Number));
+  });
 });
 
 describe('reformatRecipe', () => {
@@ -276,7 +335,7 @@ describe('Recipe output quality', () => {
   it.each([
     { preparation_time: 0 }, { preparation_time: 1441 }, { preparation_time: 1.5 },
     { ingredients: ['ביצה', null] }, { instructions: ['1.'] }, { instructions: ['Mix well'] },
-    { difficulty: 'constructor' }, { categories: [] }
+    { difficulty: 'constructor' }, { categories: [] }, { categories: ['מתוק', null] }, { tips: [42] }
   ])('rejects incomplete or invalid channel text %o', async fields => {
     kieChatTextMock.mockResolvedValue(JSON.stringify({ ...JSON.parse(RECIPE_JSON), ...fields }));
     await expect(reformatRecipe('מקור')).rejects.toMatchObject({ statusCode: 502 });

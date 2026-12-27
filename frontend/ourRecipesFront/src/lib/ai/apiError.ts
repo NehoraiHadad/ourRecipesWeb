@@ -3,7 +3,7 @@ import { ApiError } from '@/lib/utils/api-errors';
 
 // Provider errors can include request text, inline photos or credentials.
 // Only expose messages constructed by our own input/output validators.
-function classify(error: unknown) {
+export function classifyAiError(error: unknown) {
   if (error instanceof ApiError) return error;
   const failure = error as { status?: unknown; code?: unknown; name?: unknown } | null;
   const status = failure?.status ?? failure?.code;
@@ -23,7 +23,7 @@ function classify(error: unknown) {
 }
 
 export function aiErrorResponse(task: string, error: unknown): Response {
-  const { statusCode, message } = classify(error);
+  const { statusCode, message } = classifyAiError(error);
   const failure = error as { status?: unknown; code?: unknown } | null;
   const code = failure?.status ?? failure?.code;
   if (statusCode >= 500 || statusCode === 429) {

@@ -24,36 +24,25 @@ export function getKieInfographicModel(): string {
 export interface KieImageOptions {
   /** Resolution tier: `'1K' | '2K' | '4K'` — normalized per model family. */
   resolution?: string;
-  /** e.g. `'3:2'` (photo), `'2:3'` (infographic). gpt-image-2 family only. */
+  /** e.g. `'3:2'` (photo), `'2:3'` (infographic). */
   aspectRatio?: string;
   /** Source image URL(s) for image-to-image — nano-banana family only. */
   imageInput?: string[];
 }
 
-/**
- * Builds the `input` object for an image-generation KIE model. The two
- * supported families spell their parameters differently:
- *  - `gpt-image-2-*`: `{ prompt, aspect_ratio?, resolution?: '1K'|'2K'|'4K' }`
- *    (per docs.kie.ai; `auto` aspect ratio only supports 1K, so a resolution
- *    above 1K must come with an explicit aspect ratio)
- *  - `nano-banana-*`: `{ prompt, image_input?, output_resolution?: '2k' }`
- */
+/** GPT Image 2 and Nano Banana Pro/2 both use aspect_ratio and uppercase
+ * resolution. Nano Banana also takes a reference list, empty for text input.
+ * See docs.kie.ai/market/google/{pro-image-to-image,nanobanana2}. */
 export function kieImageInput(
   model: string,
   prompt: string,
   options: KieImageOptions = {}
 ): Record<string, unknown> {
   const input: Record<string, unknown> = { prompt };
-  if (model.startsWith('gpt-image-2')) {
-    if (options.aspectRatio) input.aspect_ratio = options.aspectRatio;
-    if (options.resolution) input.resolution = options.resolution.toUpperCase();
-    return input;
+  if (options.aspectRatio) input.aspect_ratio = options.aspectRatio;
+  if (model !== 'google/nano-banana' && options.resolution) {
+    input.resolution = options.resolution.toUpperCase();
   }
-  if (options.imageInput && options.imageInput.length > 0) {
-    input.image_input = options.imageInput;
-  }
-  if (options.resolution) {
-    input.output_resolution = options.resolution.toLowerCase();
-  }
+  if (model.startsWith('nano-banana-')) input.image_input = options.imageInput ?? [];
   return input;
 }

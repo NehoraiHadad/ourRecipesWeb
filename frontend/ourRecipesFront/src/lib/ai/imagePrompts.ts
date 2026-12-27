@@ -44,7 +44,7 @@ export function buildImagePrompt(recipeContent: string): string {
 
   return [
     'Create one natural editorial food photograph for a Hebrew home-cooking collection, landscape 3:2.',
-    'Show the finished food exactly as prepared, matching its cut, color, texture, cooking method, sauce and serving state. Respect dietary constraints. Use only listed toppings and accompaniments. Keep mixed-in ingredients inside the food.',
+    'Show the finished food exactly as prepared, matching its cut, color, texture, cooking method, sauce and serving state. Respect dietary constraints. Use only listed toppings and accompaniments. Keep mixed-in ingredients inside the food. The final cooking and serving instructions determine what is visible. When the title is the only evidence, keep presentation simple.',
     'Choose a single simple vessel appropriate to the food. Use an overhead view for flat arrangements or a three-quarter view for height and layers. Center the food with breathing room for a square thumbnail crop.',
     'Soft side window light, subtle shadows, matte neutral table, true colors and believable handmade detail. Keep the main texture sharply focused.',
     'No people, labels, letters, branding, collage, ingredient layout, extra plates, invented garnish or artificial gloss.',
@@ -58,9 +58,9 @@ export function buildInfographicPrompt(recipeContent: string): string {
   return [
     'Design a single full-bleed portrait 2:3 Hebrew recipe card for a phone. No mockup, frame, logo, watermark or extra panels.',
     'Use a warm ivory background, high-contrast charcoal type, restrained deep teal accents and generous margins. Set a large Hebrew title above a small appetizing photo of the actual finished food. Keep all lettering on solid backgrounds.',
-    'Below the title use two clearly separated sections stacked vertically: "מצרכים" with one ingredient per line, then "אופן ההכנה" with short numbered steps in cooking order. Omit sections absent from the source. Use available space for text before decoration.',
-    'Use only legible Hebrew, right-aligned and right-to-left. Keep numbers, ranges, fractions and units together and in their original reading order. Do not mirror Hebrew letters or reverse digits.',
-    'Copy ingredient names, quantities, times, temperatures and servings exactly. Preserve warnings, dependencies and constraints. Never invent, convert or round values. Condense redundant prose only. Omit credits, links, optional commentary and tags.',
+    'Below the title use two clearly separated sections stacked vertically: "מצרכים" with one ingredient per line, then "אופן ההכנה" with short numbered steps in cooking order. Omit sections absent from the source. Keep ingredient groups and their headings together. If the text is long, shrink the photo first and remove it if needed.',
+    'Use only legible Hebrew, right-aligned and right-to-left. Place each step number at the right edge exactly once. Keep numbers, ranges, fractions and units together and in their original reading order. Do not mirror Hebrew letters or reverse digits.',
+    'Copy ingredient names, quantities, times, temperatures and servings exactly. Preserve warnings, dependencies and constraints. Never invent, convert or round values. Preserve separate amounts for repeated ingredients in different stages. Condense redundant prose only. Omit credits, links, optional commentary and tags.',
     'Proofread the Hebrew and compare every ingredient and number to the source before rendering. Keep every line within the page, without overlap or tiny text.',
     dataRule,
     JSON.stringify({ recipe: text })

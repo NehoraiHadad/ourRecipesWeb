@@ -12,8 +12,10 @@
 import { logger } from '@/lib/logger';
 import { generateJson } from '@/lib/ai/gemini/generate';
 import { kieGeminiJson } from '@/lib/ai/kie';
-import { hasGeminiKey } from '@/lib/ai/gemini/client';
-import { getModelFor, GEMINI_TEXT_FALLBACK_MODEL, type AiModelAssignment } from '@/lib/ai/models';
+import { ApiError } from '@/lib/utils/api-errors';
+import { runAttempt } from '@/lib/ai/control/runtime';
+import type { ModelPlan } from '@/lib/ai/control/types';
+import type { AiModelAssignment } from '@/lib/ai/models';
 import { buildFinalizePrompt } from './prompt';
 import { MENU_PLAN_SCHEMA, parseMenuPlan } from './schema';
 import type { MenuPlan, MenuPreferences } from './types';
@@ -23,30 +25,6 @@ export class MenuPlanFormatError extends Error {
     super(message);
     this.name = 'MenuPlanFormatError';
   }
-}
-
-/**
- * Same KIE-first / direct-Gemini-fallback routing as the other text tasks
- * (`gemini/textTasks.ts#generateStepsJson`), keyed off the menu agent's
- * assignment so the finalize call rides the same provider as the session.
- */
-async function generatePlanJson(prompt: string, assignment: AiModelAssignment, deadlineMs: number): Promise<string> {
-  if (assignment.provider === 'kie') {
-    // A slow first provider must leave time for a direct attempt.
-    const now = Date.now();
-    const reserveMs = hasGeminiKey() ? Math.min(25_000, Math.max(0, Math.floor((deadlineMs - now) / 2))) : 0;
-    try {
-      return await kieGeminiJson({
-        model: assignment.model, prompt, deadlineMs: deadlineMs - reserveMs, schema: MENU_PLAN_SCHEMA
-      });
-    } catch (error) {
-      if (!hasGeminiKey() || Date.now() >= deadlineMs) throw error;
-      logger.warn('KIE finalize call failed, falling back to direct Gemini');
-      return generateJson({ model: GEMINI_TEXT_FALLBACK_MODEL, prompt, deadlineMs, schema: MENU_PLAN_SCHEMA });
-    }
-  }
-
-  return generateJson({ model: assignment.model, prompt, deadlineMs, schema: MENU_PLAN_SCHEMA });
 }
 
 /**
@@ -86,8 +64,8 @@ export async function finalizeMenuPlan(
   preferences: MenuPreferences,
   conclusion: string,
   observed: ReadonlyMap<number, string>,
-  reviewed?: number[][],
-  assignment = getModelFor('menu_agent'),
+  reviewed: number[][] | undefined,
+  { primary, fallback }: ModelPlan,
   deadlineMs = Date.now() + 50_000
 ): Promise<MenuPlan> {
   const approved = new Set(reviewed?.flat());
@@ -99,7 +77,28 @@ export async function finalizeMenuPlan(
   }
 
   const prompt = buildFinalizePrompt(preferences, conclusion, choices, reviewed);
-  const raw = await generatePlanJson(prompt, assignment, deadlineMs);
+  const attempt = (assignment: AiModelAssignment, deadline: number) =>
+    runAttempt('menu_agent', assignment, async () => {
+      const generate = assignment.provider === 'kie' ? kieGeminiJson : generateJson;
+      const raw = await generate({ model: assignment.model, prompt, deadlineMs: deadline, schema: MENU_PLAN_SCHEMA });
+      return validatePlan(raw, preferences, choices, reviewed);
+    });
+
+  // Include schema and recipe checks in the attempt. An invalid plan should
+  // never count as a successful call or prevent a configured fallback.
+  const reserve = fallback ? Math.min(25_000, Math.max(0, Math.floor((deadlineMs - Date.now()) / 2))) : 0;
+  try {
+    return await attempt(primary, deadlineMs - reserve);
+  } catch (error) {
+    if (!fallback || Date.now() >= deadlineMs || (error instanceof ApiError && error.statusCode === 422)) throw error;
+    logger.warn('Menu conversion failed, switching to the fallback model');
+    return attempt(fallback, deadlineMs);
+  }
+}
+
+function validatePlan(
+  raw: string, preferences: MenuPreferences, choices: ReadonlyMap<number, string>, reviewed?: number[][]
+): MenuPlan {
   let decoded: unknown;
   try {
     decoded = JSON.parse(raw);

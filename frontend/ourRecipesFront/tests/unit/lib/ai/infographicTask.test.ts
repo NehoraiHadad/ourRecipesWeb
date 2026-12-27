@@ -3,6 +3,11 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+vi.mock('@/lib/ai/control/runtime', () => ({
+  runAttempt: vi.fn((_task, _assignment, work) => work()),
+  resolvePlan: vi.fn()
+}));
+import { runAttempt, resolvePlan } from '@/lib/ai/control/runtime';
 vi.mock('@/lib/ai/kie', () => ({
   createTask: vi.fn(),
   pollTaskResult: vi.fn(),
@@ -35,6 +40,10 @@ const storeGeneratedBytesMock = vi.mocked(storeGeneratedBytes);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(resolvePlan).mockResolvedValue({
+    primary: { provider: 'kie', model: 'gpt-image-2-text-to-image' },
+    fallback: { provider: 'gemini', model: 'gemini-3-pro-image' }
+  });
   process.env.GOOGLE_API_KEY = 'test-key';
   delete process.env.GOOGLE_API_KEY_NANO_BANANA;
 });
@@ -62,12 +71,32 @@ describe('generateRecipeInfographic', () => {
     expect(url).toBe('https://blob.vercel-storage.com/recipes/infographic-fallback-abc.jpg');
     expect(generateContentMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: 'gemini-3-pro-image-preview',
+        model: 'gemini-3-pro-image',
         contents: createTaskMock.mock.calls[0][1].prompt,
         config: expect.objectContaining({ imageConfig: { aspectRatio: '2:3', imageSize: '2K' } })
       })
     );
     expect(storeGeneratedBytesMock).toHaveBeenCalledWith(expect.any(Buffer), expect.stringContaining('infographic-fallback-'), expect.any(Number));
+  });
+
+  it('honors disabled fallback and selected KIE model', async () => {
+    vi.mocked(resolvePlan).mockResolvedValue({ primary: { provider: 'kie', model: 'nano-banana-2' } });
+    createTaskMock.mockRejectedValue(new Error('unavailable'));
+    await expect(generateRecipeInfographic('עוגה')).rejects.toThrow('unavailable');
+    expect(createTaskMock).toHaveBeenCalledWith('nano-banana-2', expect.any(Object));
+    expect(runAttempt).toHaveBeenCalledTimes(1);
+    expect(generateContentMock).not.toHaveBeenCalled();
+  });
+
+  it('selects the final image without including intermediate thought parts', async () => {
+    createTaskMock.mockRejectedValue(new Error('unavailable'));
+    generateContentMock.mockResolvedValue({ candidates: [{ content: { parts: [
+      { thought: true, inlineData: { mimeType: 'image/png', data: 'AAAA' } },
+      { inlineData: { mimeType: 'image/png', data: 'QUJD' } }
+    ] } }] });
+    await generateRecipeInfographic('עוגה');
+    expect(storeGeneratedBytesMock.mock.calls[0][0]).toEqual(Buffer.from('ABC'));
+    expect(runAttempt).toHaveBeenCalledTimes(2);
   });
 
   it('skips a second paid request when a late failure leaves less than twenty seconds', async () => {

@@ -372,3 +372,25 @@ model RecipeTimerPush {
   @@index([subscription_id, state])
   @@map("recipe_timer_push")
 }
+
+model AiSettings {
+  id        Int  @id
+  version   Int  @default(0)
+  overrides Json @default("{}")
+  prices    Json @default("{}")
+
+  @@map("ai_settings")
+}
+
+model AiUsage {
+  day         DateTime @db.Date
+  task        String
+  model       String
+  trial       Boolean
+  attempts    Int
+  successes   Int
+  duration_ms BigInt
+
+  @@id([day, task, model, trial])
+  @@map("ai_usage")
+}

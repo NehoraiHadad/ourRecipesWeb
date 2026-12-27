@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { Type } from '@google/genai';
+import { recipeJsonSchema } from '@/lib/recipes/recipeJson';
 import { toStrictJsonSchema } from '@/lib/ai/kie/schema';
 
 describe('toStrictJsonSchema', () => {
@@ -28,4 +29,18 @@ describe('toStrictJsonSchema', () => {
       additionalProperties: false
     });
   });
+});
+
+it('keeps numerical and list bounds in strict JSON without mutating the shared recipe schema', () => {
+  const quick = recipeJsonSchema(true);
+  expect(quick.properties?.categories.minItems).toBe('1');
+  expect(quick.properties?.ingredients.minItems).toBeUndefined();
+  expect(quick.properties?.instructions.minItems).toBeUndefined();
+  expect(toStrictJsonSchema(quick)).toMatchObject({
+    properties: {
+      preparation_time: { type: 'integer', minimum: 1, maximum: 30 },
+      categories: { type: 'array', minItems: 1, maxItems: 5 }
+    }
+  });
+  expect(recipeJsonSchema().properties?.preparation_time.maximum).toBe(1440);
 });

@@ -18,6 +18,11 @@ export function toStrictJsonSchema(schema: Schema): Record<string, unknown> {
   if (schema.type) result.type = String(schema.type).toLowerCase();
   if (schema.description) result.description = schema.description;
   if (schema.enum) result.enum = schema.enum;
+  if (schema.minimum !== undefined) result.minimum = schema.minimum;
+  if (schema.maximum !== undefined) result.maximum = schema.maximum;
+  // The Gemini SDK encodes array bounds as int64 strings.
+  if (schema.minItems !== undefined) result.minItems = Number(schema.minItems);
+  if (schema.maxItems !== undefined) result.maxItems = Number(schema.maxItems);
   if (schema.items) result.items = toStrictJsonSchema(schema.items);
 
   if (schema.properties) {
