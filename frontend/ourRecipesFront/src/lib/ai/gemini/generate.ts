@@ -11,16 +11,17 @@ export interface GenerateTextOptions {
   model: string;
   prompt: string;
   config?: GenerateContentConfig;
+  deadlineMs?: number;
 }
 
-export async function generateText({ model, prompt, config }: GenerateTextOptions): Promise<string> {
+export async function generateText({ model, prompt, config, deadlineMs }: GenerateTextOptions): Promise<string> {
   const operation = config?.responseMimeType === 'application/json' ? 'json' : 'text';
   const response = await observeGemini(operation, model, () => withRetry((signal) =>
     getGemini().models.generateContent({
       model,
       contents: prompt,
       config: { ...config, abortSignal: signal }
-    })
+    }), { deadlineMs }
   ));
   return response.text ?? '';
 }
@@ -30,6 +31,7 @@ export interface GenerateJsonOptions {
   prompt: string;
   schema: Schema;
   config?: GenerateContentConfig;
+  deadlineMs?: number;
 }
 
 /**
@@ -37,10 +39,11 @@ export interface GenerateJsonOptions {
  * callers parse and validate it (e.g. `optimizeRecipeSteps` against
  * `parseOptimizedSteps`).
  */
-export async function generateJson({ model, prompt, schema, config }: GenerateJsonOptions): Promise<string> {
+export async function generateJson({ model, prompt, schema, config, deadlineMs }: GenerateJsonOptions): Promise<string> {
   return generateText({
     model,
     prompt,
+    deadlineMs,
     config: { ...config, responseMimeType: 'application/json', responseSchema: schema }
   });
 }

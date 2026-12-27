@@ -30,23 +30,23 @@ const PANTRY_STAPLES = new Set([
 ]);
 
 interface DraftEntry {
+  mealIndex: number;
   mealType: string;
   recipeId: number;
-  courseType: string;
 }
 
 function flatten(meals: DraftMeal[]): DraftEntry[] {
   const entries: DraftEntry[] = [];
-  for (const meal of meals) {
+  meals.forEach((meal, mealIndex) => {
     for (const recipe of meal.recipes ?? []) {
       if (typeof recipe.recipe_id !== 'number') continue;
       entries.push({
+        mealIndex,
         mealType: meal.meal_type ?? 'ארוחה',
-        recipeId: recipe.recipe_id,
-        courseType: recipe.course_type ?? ''
+        recipeId: recipe.recipe_id
       });
     }
-  }
+  });
   return entries;
 }
 
@@ -72,13 +72,15 @@ function checkIngredientOverlap(
   entries: DraftEntry[],
   ingredients: Map<number, string[]>
 ): string[] {
-  const byMeal = new Map<string, DraftEntry[]>();
+  // Separate days can have identical meal labels. Compare within each slot.
+  const byMeal = new Map<number, DraftEntry[]>();
   entries.forEach((entry) => {
-    byMeal.set(entry.mealType, (byMeal.get(entry.mealType) ?? []).concat(entry));
+    byMeal.set(entry.mealIndex, (byMeal.get(entry.mealIndex) ?? []).concat(entry));
   });
 
   const issues: string[] = [];
-  byMeal.forEach((mealEntries, mealType) => {
+  byMeal.forEach((mealEntries) => {
+    const mealType = mealEntries[0].mealType;
     const counts = new Map<string, number>();
     mealEntries.forEach((entry) => {
       // Per recipe, so one dish listing "עגבנייה" twice does not look like overlap.

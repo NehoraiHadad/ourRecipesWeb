@@ -1,3 +1,4 @@
+import { AI_TIMEOUT, aiErrorMessage } from '@/services/aiFeedback';
 import Image from 'next/image';
 import React, { useState } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -24,7 +25,7 @@ function RecipeCard({ recipeContent, title }: RecipeInfographicProps) {
     setError('');
     try {
       const response = await apiService.post<{ data: { image_url: string } }>(
-        '/api/recipes/generate-infographic', { recipeContent }, { timeout: 180000 }
+        '/api/recipes/generate-infographic', { recipeContent }, { timeout: AI_TIMEOUT.image }
       );
       const url = response?.data?.image_url;
       if (typeof url !== 'string' || !url.startsWith('https://')) throw new Error('Missing image');
@@ -32,8 +33,8 @@ function RecipeCard({ recipeContent, title }: RecipeInfographicProps) {
       const download = new URL(url);
       download.searchParams.set('download', '1');
       setImage({ url, download: download.href });
-    } catch {
-      setError('לא הצלחנו ליצור אינפוגרפיקה. אפשר לנסות שוב בעוד רגע.');
+    } catch (reason) {
+      setError(aiErrorMessage(reason, 'לא הצלחנו ליצור אינפוגרפיקה. אפשר לנסות שוב בעוד רגע.'));
     } finally {
       setIsGenerating(false);
     }
@@ -45,7 +46,7 @@ function RecipeCard({ recipeContent, title }: RecipeInfographicProps) {
         {image ? 'יצירת אינפוגרפיקה חדשה' : 'צור אינפוגרפיקה'}
       </Button>
       <p role="status" className="text-sm text-primary-900 empty:hidden">
-        {isGenerating ? 'מכינים את האינפוגרפיקה. התהליך עשוי להימשך כמה דקות.' : image ? 'האינפוגרפיקה מוכנה' : ''}
+        {isGenerating ? 'מכינים את האינפוגרפיקה. התהליך עשוי להימשך כמה דקות.' : image && !error ? 'האינפוגרפיקה מוכנה' : ''}
       </p>
       {error && <p role="alert" className="text-red-700">{error}</p>}
       {image && (

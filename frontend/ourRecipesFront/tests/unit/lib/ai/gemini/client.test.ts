@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('@google/genai', () => ({
   GoogleGenAI: vi.fn().mockImplementation(function (this: { apiKey: string }, opts: { apiKey: string }) {
@@ -13,12 +13,13 @@ import { GoogleGenAI } from '@google/genai';
 import { getGemini, resetGeminiClientForTests } from '@/lib/ai/gemini/client';
 
 const GoogleGenAIMock = vi.mocked(GoogleGenAI);
-const ORIGINAL_KEY = process.env.GOOGLE_API_KEY;
+afterEach(() => { vi.unstubAllEnvs(); });
 
 beforeEach(() => {
   vi.clearAllMocks();
   resetGeminiClientForTests();
-  process.env.GOOGLE_API_KEY = ORIGINAL_KEY;
+  vi.stubEnv('GOOGLE_API_KEY', undefined);
+  vi.stubEnv('GEMINI_API_KEY', undefined);
 });
 
 describe('getGemini', () => {

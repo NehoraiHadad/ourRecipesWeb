@@ -1,3 +1,4 @@
+import { AI_TIMEOUT, aiErrorMessage } from '@/services/aiFeedback';
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import { apiService } from '@/services/apiService';
@@ -39,15 +40,15 @@ export default function RecipeImport({ disabled, onSaved }: {
     try {
       const image = await prepareCapture(photo);
       const response = await apiService.post<{ data: RecipeTranscription }>(
-        '/api/recipes/transcribe', { image }, { timeout: 55000 });
+        '/api/recipes/transcribe', { image }, { timeout: AI_TIMEOUT.text });
       const result = readTranscription(response.data);
       if (!result) throw new Error('Invalid transcript');
       setTranscript(result);
     } catch (reason) {
       const status = (reason as { status?: number })?.status;
       setError(status === 403 || status === 401 ? 'נדרשת הרשאת עריכה לייבוא מתכון.'
-        : status === 503 ? 'שירות התמלול אינו זמין כרגע. אפשר לנסות שוב מאוחר יותר.'
-        : 'לא הצלחנו לקרוא את המתכון. בדקו את החיבור או בחרו צילום ברור יותר.');
+        : status === 400 ? 'הצילום אינו תקין. בחרו צילום אחר.'
+        : aiErrorMessage(reason, 'לא הצלחנו לקרוא את המתכון. בדקו את החיבור או בחרו צילום ברור יותר.'));
     } finally {
       setBusy(null);
     }

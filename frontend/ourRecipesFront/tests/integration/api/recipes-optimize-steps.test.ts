@@ -135,15 +135,15 @@ describe('POST /api/recipes/optimize-steps', () => {
     expect(response.status).toBe(502);
     const json = await response.json();
     expect(json.error.statusCode).toBe(502);
-    expect(json.error.message).toMatch(/unusable plan/i);
+    expect(json.error.message).toMatch(/סדר הכנה/);
   });
 
-  it('surfaces an AI provider failure as a 500 rather than a half-rendered plan', async () => {
+  it('surfaces an AI provider failure as a 503 rather than a half-rendered plan', async () => {
     optimizeRecipeStepsMock.mockRejectedValue(new Error('Gemini unavailable'));
 
     const response = await POST(postRequest({ recipeText: 'כותרת: עוגה' }));
 
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(503);
   });
 });
 

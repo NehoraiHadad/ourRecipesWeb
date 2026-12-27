@@ -19,8 +19,12 @@ export async function generateMenuPreview(preferences: MenuPreferences): Promise
     'Menu agent starting'
   );
 
-  const { candidates, reviewed, conclusion, iterations } = await runMenuAgent(preferences);
-  const plan = await finalizeMenuPlan(preferences, conclusion, candidates, reviewed);
+  // The client disconnects at 240s. Reserve 50s for structured output and
+  // 20s for database access and transport, across all retries and providers.
+  const deadlineMs = Date.now() + 220_000;
+  const { candidates, reviewed, conclusion, iterations, assignment } =
+    await runMenuAgent(preferences, deadlineMs - 50_000);
+  const plan = await finalizeMenuPlan(preferences, conclusion, candidates, reviewed, assignment, deadlineMs);
 
   logger.info(
     {

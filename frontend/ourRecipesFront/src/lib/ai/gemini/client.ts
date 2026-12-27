@@ -10,18 +10,26 @@
  * proxy (`https://api.kie.ai/gemini/v1/...`, Bearer auth) — the full wire
  * format including multi-turn function calling passes through unchanged
  * (verified live 2026-08-25). Used because the direct Google key is free-tier
- * and unreliable; KIE Gemini model ids use dashes (`gemini-3-7-flash`).
+ * and unreliable; KIE Gemini model ids use dashes (`gemini-3-8-flash`).
  */
 import { GoogleGenAI } from '@google/genai';
 
 const cached: Partial<Record<'google' | 'kie', GoogleGenAI>> = {};
 
+function googleApiKey() {
+  return process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim();
+}
+
+export function hasGeminiKey(): boolean {
+  return Boolean(googleApiKey());
+}
+
 export function getGemini(): GoogleGenAI {
   if (cached.google) return cached.google;
 
-  const apiKey = process.env.GOOGLE_API_KEY;
+  const apiKey = googleApiKey();
   if (!apiKey) {
-    throw new Error('GOOGLE_API_KEY is not set — Gemini text generation is unavailable');
+    throw Object.assign(new Error('GOOGLE_API_KEY is not set'), { code: 'AI_KEY_MISSING' });
   }
 
   cached.google = new GoogleGenAI({ apiKey });
@@ -33,9 +41,9 @@ export function getGeminiVia(provider: 'gemini' | 'kie'): GoogleGenAI {
   if (provider === 'gemini') return getGemini();
   if (cached.kie) return cached.kie;
 
-  const apiKey = process.env.KIE_API_KEY;
+  const apiKey = process.env.KIE_API_KEY?.trim();
   if (!apiKey) {
-    throw new Error('KIE_API_KEY is not set — KIE-proxied Gemini is unavailable');
+    throw Object.assign(new Error('KIE_API_KEY is not set'), { code: 'AI_KEY_MISSING' });
   }
 
   cached.kie = new GoogleGenAI({

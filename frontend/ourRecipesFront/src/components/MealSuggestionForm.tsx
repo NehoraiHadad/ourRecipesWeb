@@ -1,4 +1,5 @@
-import React, { useRef, useState, ChangeEvent } from "react";
+import { AI_TIMEOUT, aiErrorMessage } from '@/services/aiFeedback';
+import React, { useEffect, useRef, useState, ChangeEvent } from "react";
 import RecipeDisplay from "./RecipeDisplay";
 import RawRecipeView from "@/components/recipe/RawRecipeView";
 import { hasStructuredContent } from "@/lib/recipes/recipeView";
@@ -10,9 +11,6 @@ import { FeatureIndicator } from '@/components/ui/FeatureIndicator';
 import { apiService } from '@/services/apiService';
 import { RecipeService } from '@/services/recipeService';
 import type { SerializedRecipe } from '@/lib/serializers/recipeTypes';
-
-/** The AI routes take far longer than apiService's default timeout. */
-const AI_TIMEOUT = 180000;
 
 type MealType = "ארוחת בוקר" | "ארוחת צהריים" | "ארוחת ערב" | "חטיף";
 
@@ -38,26 +36,43 @@ const MealSuggestionForm: React.FC = () => {
   const [refinementHistory, setRefinementHistory] = useState<string[]>([]);
 
   const refinementCount = refinementHistory.length;
-  const [photoError, setPhotoError] = useState(false);
+  const [photoError, setPhotoError] = useState('');
   const photoRequest = useRef(0);
+  const recipeRequest = useRef(0);
+
+  // A dismissed suggestion must not start a second, billable photo request.
+  useEffect(() => () => {
+    recipeRequest.current++;
+    photoRequest.current++;
+  }, []);
+
+  const progress = loadingRecipe && (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-primary-900">
+      <p role="status">{recipe ? 'מעדכנים את ההצעה לפי הבקשה…' : 'מכינים הצעה לפי ההעדפות שבחרתם…'}</p>
+      <Button type="button" variant="secondary" size="sm" onClick={() => {
+        recipeRequest.current++;
+        setLoadingRecipe(false);
+      }}>הפסקת המתנה</Button>
+    </div>
+  );
 
   // A refinement can finish while the earlier photo is still being made.
   // Never apply a late photo (or error) to the replacement recipe.
   async function fetchPhoto(text: string) {
     const request = ++photoRequest.current;
     setLoadingPhoto(true);
-    setPhotoError(false);
+    setPhotoError('');
     try {
       const response = await apiService.post<{ data: { image_url: string } }>(
-        "/api/recipes/generate-image", { recipeContent: text }, { timeout: AI_TIMEOUT }
+        "/api/recipes/generate-image", { recipeContent: text }, { timeout: AI_TIMEOUT.image }
       );
       const imageUrl = response?.data?.image_url;
       if (typeof imageUrl !== 'string' || !imageUrl.startsWith('https://')) throw new Error('Missing photo');
       if (request === photoRequest.current) {
         setRecipe(prev => prev ? { ...prev, image_url: imageUrl } : prev);
       }
-    } catch {
-      if (request === photoRequest.current) setPhotoError(true);
+    } catch (reason) {
+      if (request === photoRequest.current) setPhotoError(aiErrorMessage(reason, 'יצירת התמונה נכשלה.'));
     } finally {
       if (request === photoRequest.current) setLoadingPhoto(false);
     }
@@ -66,6 +81,15 @@ const MealSuggestionForm: React.FC = () => {
   async function requestRecipe(refine: boolean) {
     if (loadingRecipe || savingRecipe) return;
     if (refine && (!refinementRequest.trim() || refinementCount >= 3)) return;
+    if (refine && refinementRequest.trim().length > 4000) {
+      setError('בקשת השיפור יכולה להכיל עד 4,000 תווים.');
+      return;
+    }
+    if (!refine && (ingredients.trim().length > 4000 || additionalRequests.trim().length > 2000)) {
+      setError('אפשר להזין עד 4,000 תווים ברכיבים ועד 2,000 תווים בבקשות נוספות.');
+      return;
+    }
+    const request = ++recipeRequest.current;
     setLoadingRecipe(true);
     setError('');
     try {
@@ -73,10 +97,14 @@ const MealSuggestionForm: React.FC = () => {
         refine ? "/api/recipes/refine" : "/api/recipes/suggest",
         refine ? { recipeText, refinementRequest: refinementRequest.trim() } :
           { ingredients, mealType, quickPrep, childFriendly, additionalRequests },
-        { timeout: AI_TIMEOUT }
+        { timeout: AI_TIMEOUT.text }
       );
+      if (request !== recipeRequest.current) return;
       const result = response?.data;
-      if (!result?.message || !result.recipe) throw new Error('Missing recipe');
+      if (typeof result?.message !== 'string' || !result.message.trim() ||
+          !Array.isArray(result.recipe?.ingredients) || !result.recipe.raw_content?.trim()) {
+        throw new Error('Missing recipe');
+      }
 
       setRecipeText(result.message);
       setRecipe(result.recipe);
@@ -86,10 +114,12 @@ const MealSuggestionForm: React.FC = () => {
         setRefinementRequest('');
       }
       if (photoRequested) void fetchPhoto(result.message);
-    } catch {
-      setError(refine ? 'השיפור נכשל. המתכון והבקשה נשמרו כאן לניסיון נוסף.' : 'יצירת ההצעה נכשלה. אפשר לנסות שוב.');
+    } catch (reason) {
+      if (request !== recipeRequest.current) return;
+      const message = aiErrorMessage(reason, refine ? 'השיפור נכשל.' : 'יצירת ההצעה נכשלה. אפשר לנסות שוב.');
+      setError(refine ? message + ' המתכון ובקשת השיפור עדיין כאן.' : message);
     } finally {
-      setLoadingRecipe(false);
+      if (request === recipeRequest.current) setLoadingRecipe(false);
     }
   }
 
@@ -99,7 +129,7 @@ const MealSuggestionForm: React.FC = () => {
 
   const handleCancel = () => {
     photoRequest.current++;
-    setPhotoError(false);
+    setPhotoError('');
     setLoadingPhoto(false);
     setRecipeText("");
     setIngredients("");
@@ -140,14 +170,20 @@ const MealSuggestionForm: React.FC = () => {
             הצעה שנוצרה ב־AI. בדקו כמויות, אלרגנים והתאמה לדרישות שלכם לפני הבישול.
           </p>
           {loadingPhoto && (
-            <div role="status" className="flex items-center gap-3 bg-primary-50 rounded-lg p-3 text-primary-900">
+            <div className="flex flex-wrap items-center gap-3 bg-primary-50 rounded-lg p-3 text-primary-900">
               <span className="inline-block h-4 w-4 shrink-0 border-2 border-current border-t-transparent rounded-full motion-safe:animate-spin" aria-hidden="true" />
-              התמונה בהכנה. אפשר בינתיים לקרוא את המתכון או לבקש שיפור.
+              <span role="status">התמונה בהכנה. אפשר בינתיים לקרוא את המתכון או לבקש שיפור.</span>
+              <Button type="button" variant="secondary" size="sm" disabled={loadingRecipe}
+                onClick={() => {
+                  photoRequest.current++;
+                  setLoadingPhoto(false);
+                  setPhotoRequested(false);
+                }}>המשך בלי תמונה</Button>
             </div>
           )}
           {photoError && (
             <div className="flex flex-wrap items-center gap-2 p-3 rounded-lg bg-amber-50 text-amber-950">
-              <p role="alert">יצירת התמונה נכשלה. המתכון זמין גם בלעדיה.</p>
+              <p role="alert">{photoError} המתכון זמין גם בלעדיה.</p>
               {savedText !== recipeText && <Button type="button" variant="secondary" disabled={loadingRecipe || savingRecipe}
                 onClick={() => void fetchPhoto(recipeText)}>ניסיון נוסף לתמונה</Button>}
             </div>
@@ -193,7 +229,7 @@ const MealSuggestionForm: React.FC = () => {
               />
             </div>
             {error && <p role="alert" className="text-red-700">{error}</p>}
-            {loadingRecipe && <p role="status">מעדכנים את ההצעה לפי הבקשה…</p>}
+            {progress}
             <div className="flex flex-wrap justify-between gap-3">
               <Button
                 variant="secondary"
@@ -330,7 +366,7 @@ const MealSuggestionForm: React.FC = () => {
             </label>
 
           </fieldset>
-          {loadingRecipe && <p role="status" className="mt-3 text-primary-900">מכינים הצעה לפי ההעדפות שבחרתם…</p>}
+          {progress}
 
           {/* Submit Button */}
           <FeatureIndicator

@@ -2,12 +2,13 @@
  * POST /api/menus/generate-preview
  * Generate menu preview using AI (without saving)
  */
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { z } from 'zod';
 import { NextRequest } from 'next/server';
 import { generateMenuPreview } from '@/lib/ai/menu';
 import { buildMenuPreview } from '@/lib/menus/menuPreview';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError, BadGatewayError, BadRequestError } from '@/lib/utils/api-errors';
+import { BadGatewayError, BadRequestError } from '@/lib/utils/api-errors';
 import { prisma } from '@/lib/prisma';
 import { PLANNABLE_RECIPE } from '@/lib/recipes/visibility';
 import { logger } from '@/lib/logger';
@@ -36,7 +37,7 @@ export async function POST(request: NextRequest) {
 
     if (availableRecipes < 5) {
       throw BadRequestError(
-        `Not enough recipes. Only ${availableRecipes} available, need at least 5.`
+        `לתכנון תפריט נדרשים לפחות 5 מתכונים. כרגע זמינים ${availableRecipes}.`
       );
     }
 
@@ -46,10 +47,9 @@ export async function POST(request: NextRequest) {
     return successResponse({ preview: await buildMenuPreview(menuPlan), preferences });
   } catch (error) {
     if (error instanceof Error && error.name === 'MenuPlanFormatError') {
-      return handleApiError(BadGatewayError(error.message));
+      return aiErrorResponse('generate-preview', BadGatewayError(error.message));
     }
-    logger.error({ error }, 'Failed to generate menu preview');
-    return handleApiError(error);
+    return aiErrorResponse('generate-preview', error);
   }
 }
 

@@ -1,3 +1,4 @@
+import { aiErrorMessage } from '@/services/aiFeedback';
 import styles from './menu/Menu.module.css';
 import RecipePicker from './menu/RecipePicker';
 import React, { useRef, useState } from 'react';
@@ -94,20 +95,8 @@ const MenuGenerator: React.FC<MenuGeneratorProps> = ({ onMenuCreated }) => {
       } else {
         throw new Error('No preview returned from server');
       }
-    } catch (err: any) {
-      console.error('Error generating menu preview:', err);
-
-      let errorMessage = 'שגיאה ביצירת התפריט';
-
-      // Handle specific error types
-      if (err.message?.includes('timeout') || err.message?.includes('took too long')) {
-        errorMessage = 'יצירת התפריט לוקחת זמן רב. נסה שוב.';
-      } else if (err.message?.includes('Not enough recipes')) {
-        errorMessage = 'אין מספיק מתכונים במאגר כדי ליצור תפריט. נדרשים לפחות 5 מתכונים.';
-      } else if (err.message) {
-        errorMessage = err.message;
-      }
-
+    } catch (err) {
+      const errorMessage = aiErrorMessage(err, 'שגיאה ביצירת התפריט. אפשר לנסות שוב.');
       setError(errorMessage);
       addNotification({ message: errorMessage, type: 'error' });
     } finally {

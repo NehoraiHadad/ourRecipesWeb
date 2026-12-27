@@ -51,15 +51,43 @@ const EXPECTED_TEXT = [
 const ENV_KEYS = ['AI_MODEL_REFORMAT', 'AI_MODEL_SUGGEST', 'AI_MODEL_REFINE', 'AI_MODEL_OPTIMIZE_STEPS'];
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  vi.stubEnv('GOOGLE_API_KEY', undefined);
+  vi.stubEnv('GEMINI_API_KEY', undefined);
   for (const key of ENV_KEYS) delete process.env[key];
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const key of ENV_KEYS) delete process.env[key];
 });
 
 describe('reformatRecipe', () => {
+  it('recovers malformed recipe JSON within a single budget', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'test');
+    kieChatTextMock.mockResolvedValue('{"title":');
+    generateJsonMock.mockResolvedValue(RECIPE_JSON);
+    const start = Date.now();
+    await expect(reformatRecipe('raw')).resolves.toBe(EXPECTED_TEXT);
+    const primaryDeadline = kieChatTextMock.mock.calls[0][0].deadlineMs!;
+    expect(primaryDeadline).toBeGreaterThanOrEqual(start + 25_000);
+    expect(generateJsonMock.mock.calls[0][0].deadlineMs).toBe(primaryDeadline + 25_000);
+  });
+
+  it('preserves the primary failure when no Google key is configured', async () => {
+    const error = Object.assign(new Error('rate limit'), { code: 429 });
+    kieChatTextMock.mockRejectedValue(error);
+    await expect(reformatRecipe('raw')).rejects.toBe(error);
+    expect(generateJsonMock).not.toHaveBeenCalled();
+  });
+
+  it('does not send Gemini 3 thinking settings to an older model', async () => {
+    process.env.AI_MODEL_REFORMAT = ' gemini:gemini-2.5-flash ';
+    generateJsonMock.mockResolvedValue(RECIPE_JSON);
+    await reformatRecipe('raw');
+    expect(generateJsonMock.mock.calls[0][0].config?.thinkingConfig).toBeUndefined();
+  });
+
   it('asks KIE Luna for strict JSON by default and returns the canonical channel text', async () => {
     kieChatTextMock.mockResolvedValue(RECIPE_JSON);
 
@@ -78,6 +106,7 @@ describe('reformatRecipe', () => {
   });
 
   it('falls back to direct Gemini structured output when the KIE call fails', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', 'test');
     kieChatTextMock.mockRejectedValue(new Error('KIE down'));
     generateJsonMock.mockResolvedValue(RECIPE_JSON);
 
@@ -120,7 +149,7 @@ describe('reformatRecipe', () => {
   it('throws when the model returns JSON missing the essentials', async () => {
     kieChatTextMock.mockResolvedValue(JSON.stringify({ title: 'עוגה', ingredients: [], instructions: [] }));
 
-    await expect(reformatRecipe('raw recipe text')).rejects.toThrow(/invalid recipe/);
+    await expect(reformatRecipe('raw recipe text')).rejects.toMatchObject({ statusCode: 502 });
   });
 });
 
@@ -138,6 +167,7 @@ describe('generateRecipeSuggestion', () => {
   });
 
   it('falls back to Gemini on a KIE failure', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', 'test');
     kieChatTextMock.mockRejectedValue(new Error('timeout'));
     generateJsonMock.mockResolvedValue(RECIPE_JSON);
 
@@ -161,6 +191,7 @@ describe('refineRecipe', () => {
   });
 
   it('falls back to Gemini on a KIE failure', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', 'test');
     kieChatTextMock.mockRejectedValue(new Error('empty output'));
     generateJsonMock.mockResolvedValue(RECIPE_JSON);
 
@@ -172,25 +203,40 @@ describe('refineRecipe', () => {
 });
 
 describe('optimizeRecipeSteps', () => {
+  const plan = {
+    optimized_steps: [{ step_group: 'הכנה', parallel_steps: [
+      { description: 'לערבב', estimated_time: '5', dependencies: [] }
+    ] }],
+    prep_ahead_steps: [],
+    total_sequential_time: '5', total_optimized_time: '5', time_saved: '0'
+  };
+  it('recovers a non-conforming JSON plan before returning it', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', 'test');
+    kieGeminiJsonMock.mockResolvedValue('{"optimized_steps":[]}');
+    generateJsonMock.mockResolvedValue(JSON.stringify(plan));
+    await expect(optimizeRecipeSteps('recipe')).resolves.toEqual(plan);
+  });
+
   it('routes through the KIE Gemini proxy by default, never direct Gemini on success', async () => {
-    kieGeminiJsonMock.mockResolvedValue('{"steps": []}');
+    kieGeminiJsonMock.mockResolvedValue(JSON.stringify(plan));
 
     const result = await optimizeRecipeSteps('recipe text');
 
-    expect(result).toEqual({ steps: [] });
+    expect(result).toEqual(plan);
     expect(kieGeminiJsonMock).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gemini-3-7-flash', prompt: expect.any(String), schema: expect.any(Object) })
+      expect.objectContaining({ model: 'gemini-3-8-flash', prompt: expect.any(String), schema: expect.any(Object) })
     );
     expect(generateJsonMock).not.toHaveBeenCalled();
   });
 
   it('falls back to direct Gemini with low thinking when the KIE call fails', async () => {
+    vi.stubEnv('GOOGLE_API_KEY', 'test');
     kieGeminiJsonMock.mockRejectedValue(new Error('KIE down'));
-    generateJsonMock.mockResolvedValue('{"steps": []}');
+    generateJsonMock.mockResolvedValue(JSON.stringify(plan));
 
     const result = await optimizeRecipeSteps('recipe text');
 
-    expect(result).toEqual({ steps: [] });
+    expect(result).toEqual(plan);
     expect(generateJsonMock).toHaveBeenCalledWith(
       expect.objectContaining({
         model: GEMINI_TEXT_FALLBACK_MODEL,
@@ -201,7 +247,7 @@ describe('optimizeRecipeSteps', () => {
 
   it('goes straight to direct Gemini when overridden to the gemini provider', async () => {
     process.env.AI_MODEL_OPTIMIZE_STEPS = 'gemini:gemini-3.7-flash';
-    generateJsonMock.mockResolvedValue('{"steps": []}');
+    generateJsonMock.mockResolvedValue(JSON.stringify(plan));
 
     await optimizeRecipeSteps('recipe text');
 
@@ -233,6 +279,6 @@ describe('Recipe output quality', () => {
     { difficulty: 'constructor' }, { categories: [] }
   ])('rejects incomplete or invalid channel text %o', async fields => {
     kieChatTextMock.mockResolvedValue(JSON.stringify({ ...JSON.parse(RECIPE_JSON), ...fields }));
-    await expect(reformatRecipe('מקור')).rejects.toThrow(/invalid recipe/);
+    await expect(reformatRecipe('מקור')).rejects.toMatchObject({ statusCode: 502 });
   });
 });

@@ -12,7 +12,8 @@
 import { logger } from '@/lib/logger';
 import { generateJson } from '@/lib/ai/gemini/generate';
 import { kieGeminiJson } from '@/lib/ai/kie';
-import { getModelFor, GEMINI_TEXT_FALLBACK_MODEL } from '@/lib/ai/models';
+import { hasGeminiKey } from '@/lib/ai/gemini/client';
+import { getModelFor, GEMINI_TEXT_FALLBACK_MODEL, type AiModelAssignment } from '@/lib/ai/models';
 import { buildFinalizePrompt } from './prompt';
 import { MENU_PLAN_SCHEMA, parseMenuPlan } from './schema';
 import type { MenuPlan, MenuPreferences } from './types';
@@ -29,19 +30,23 @@ export class MenuPlanFormatError extends Error {
  * (`gemini/textTasks.ts#generateStepsJson`), keyed off the menu agent's
  * assignment so the finalize call rides the same provider as the session.
  */
-async function generatePlanJson(prompt: string): Promise<string> {
-  const assignment = getModelFor('menu_agent');
-
+async function generatePlanJson(prompt: string, assignment: AiModelAssignment, deadlineMs: number): Promise<string> {
   if (assignment.provider === 'kie') {
+    // A slow first provider must leave time for a direct attempt.
+    const now = Date.now();
+    const reserveMs = hasGeminiKey() ? Math.min(25_000, Math.max(0, Math.floor((deadlineMs - now) / 2))) : 0;
     try {
-      return await kieGeminiJson({ model: assignment.model, prompt, schema: MENU_PLAN_SCHEMA });
+      return await kieGeminiJson({
+        model: assignment.model, prompt, deadlineMs: deadlineMs - reserveMs, schema: MENU_PLAN_SCHEMA
+      });
     } catch (error) {
-      logger.warn({ error }, 'KIE finalize call failed, falling back to direct Gemini');
-      return generateJson({ model: GEMINI_TEXT_FALLBACK_MODEL, prompt, schema: MENU_PLAN_SCHEMA });
+      if (!hasGeminiKey() || Date.now() >= deadlineMs) throw error;
+      logger.warn('KIE finalize call failed, falling back to direct Gemini');
+      return generateJson({ model: GEMINI_TEXT_FALLBACK_MODEL, prompt, deadlineMs, schema: MENU_PLAN_SCHEMA });
     }
   }
 
-  return generateJson({ model: assignment.model, prompt, schema: MENU_PLAN_SCHEMA });
+  return generateJson({ model: assignment.model, prompt, deadlineMs, schema: MENU_PLAN_SCHEMA });
 }
 
 /**
@@ -81,7 +86,9 @@ export async function finalizeMenuPlan(
   preferences: MenuPreferences,
   conclusion: string,
   observed: ReadonlyMap<number, string>,
-  reviewed?: number[][]
+  reviewed?: number[][],
+  assignment = getModelFor('menu_agent'),
+  deadlineMs = Date.now() + 50_000
 ): Promise<MenuPlan> {
   const approved = new Set(reviewed?.flat());
   const choices = reviewed
@@ -92,7 +99,7 @@ export async function finalizeMenuPlan(
   }
 
   const prompt = buildFinalizePrompt(preferences, conclusion, choices, reviewed);
-  const raw = await generatePlanJson(prompt);
+  const raw = await generatePlanJson(prompt, assignment, deadlineMs);
   let decoded: unknown;
   try {
     decoded = JSON.parse(raw);

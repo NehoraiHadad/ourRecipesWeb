@@ -116,12 +116,12 @@ describe('POST /api/menus/generate-preview', () => {
     expect(generateMenuPreview).not.toHaveBeenCalled();
   });
 
-  it('500s when the agent throws', async () => {
+  it('503s when the agent throws', async () => {
     prismaMock.recipe.count.mockResolvedValue(42 as never);
     vi.mocked(generateMenuPreview).mockRejectedValue(new Error('gemini exploded'));
 
     const response = await POST(previewRequest(BODY));
 
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(503);
   });
 });

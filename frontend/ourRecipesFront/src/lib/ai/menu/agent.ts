@@ -12,7 +12,6 @@
  * `config` is threaded through instead of being set once at `create`.
  */
 import type {
-  Chat,
   FunctionCall,
   GenerateContentConfig,
   GenerateContentResponse,
@@ -22,8 +21,8 @@ import type {
 import { z } from 'zod';
 import { logger } from '@/lib/logger';
 import { observeGemini } from '@/lib/ai/gemini/observe';
-import { getGeminiVia } from '@/lib/ai/gemini/client';
-import { getModelFor } from '@/lib/ai/models';
+import { getGeminiVia, hasGeminiKey } from '@/lib/ai/gemini/client';
+import { getModelFor, GEMINI_TEXT_FALLBACK_MODEL, type AiModelAssignment } from '@/lib/ai/models';
 import { withRetry } from '@/lib/ai/gemini/retry';
 import { MENU_TOOL_DECLARATIONS } from './declarations';
 import { conflictsWithDiet } from './dietary';
@@ -35,9 +34,6 @@ export const MAX_AGENT_ITERATIONS = 12;
 
 const WRAP_UP =
   'הגעת למגבלת הצעדים. סכם עכשיו בטקסט את התפריט הטוב ביותר שהרכבת עד כה, בלי לקרוא לכלים נוספים.';
-
-const EMPTY_TURN_NUDGE =
-  'התשובה הקודמת הגיעה ריקה. סכם עכשיו בטקסט את התפריט שהרכבת, בלי לקרוא לכלים נוספים.';
 
 /**
  * Agent turns carry the whole planning conversation, so they legitimately run
@@ -51,6 +47,7 @@ export interface MenuAgentResult {
   /** The model's free-text conclusion; `finalize` turns it into a typed plan. */
   conclusion: string;
   iterations: number;
+  assignment: AiModelAssignment;
   /** Per-session evidence. A review call or a guessed id is not a recipe lookup. */
   candidates: Map<number, string>;
   reviewed?: number[][];
@@ -68,15 +65,23 @@ function buildConfig(): GenerateContentConfig {
   };
 }
 
-function send(
-  chat: Chat,
-  message: PartListUnion,
-  config: GenerateContentConfig
-): Promise<GenerateContentResponse> {
-  return withRetry(
-    (signal) => chat.sendMessage({ message, config: { ...config, abortSignal: signal } }),
-    { timeoutMs: TURN_TIMEOUT_MS }
-  );
+function createTurn(assignment: AiModelAssignment, config: GenerateContentConfig, deadlineMs: number) {
+  const { model, provider } = assignment;
+  const chat = getGeminiVia(provider).chats.create({ model, config });
+  return (message: PartListUnion, settings: GenerateContentConfig) =>
+    observeGemini('menu-turn', model, () => withRetry(
+      async (signal) => {
+        const response = await chat.sendMessage({ message, config: { ...settings, abortSignal: signal } });
+        // The SDK omits empty turns (including their input) from curated
+        // history. Resend the same tool responses without rerunning the tools.
+        if (!response.functionCalls?.length && !response.text?.trim() &&
+            !response.promptFeedback?.blockReason && !response.candidates?.[0]?.finishReason) {
+          throw Object.assign(new Error('Empty menu turn'), { status: 502 });
+        }
+        return response;
+      },
+      { timeoutMs: TURN_TIMEOUT_MS, deadlineMs }
+    ), provider);
 }
 
 async function runCall(call: FunctionCall): Promise<Part> {
@@ -84,10 +89,10 @@ async function runCall(call: FunctionCall): Promise<Part> {
   try {
     const response = await executeMenuTool(name, call.args ?? {});
     return { functionResponse: { id: call.id, name, response } };
-  } catch (error) {
+  } catch {
     // Hand the failure to the model rather than aborting the session: it can
     // retry with different arguments or pick another candidate.
-    logger.error({ tool: name, error }, 'Menu agent tool failed');
+    logger.error({ tool: name }, 'Menu agent tool failed');
     return {
       functionResponse: {
         id: call.id,
@@ -98,31 +103,32 @@ async function runCall(call: FunctionCall): Promise<Part> {
   }
 }
 
-export async function runMenuAgent(preferences: MenuPreferences): Promise<MenuAgentResult> {
+export async function runMenuAgent(preferences: MenuPreferences, deadlineMs = Date.now() + 170_000): Promise<MenuAgentResult> {
   const config = buildConfig();
   const candidates = new Map<number, string>();
   let reviewed: number[][] | undefined;
-  const assignment = getModelFor('menu_agent');
-  const chat = getGeminiVia(assignment.provider).chats.create({ model: assignment.model, config });
+  let assignment = getModelFor('menu_agent');
+  const kickoff = buildKickoff(preferences);
+  let turn: ReturnType<typeof createTurn>;
+  let response: GenerateContentResponse;
+  try {
+    turn = createTurn(assignment, config, deadlineMs);
+    response = await turn(kickoff, config);
+  } catch (error) {
+    // Do not restart a populated chat or replay database tools on another provider.
+    if (assignment.provider !== 'kie' || !hasGeminiKey() || Date.now() >= deadlineMs) throw error;
+    logger.warn('Menu kickoff failed, starting a direct Gemini chat');
+    assignment = { provider: 'gemini', model: GEMINI_TEXT_FALLBACK_MODEL };
+    turn = createTurn(assignment, config, deadlineMs);
+    response = await turn(kickoff, config);
+  }
 
-  const turn = (message: PartListUnion, settings: GenerateContentConfig) =>
-    observeGemini('menu-turn', assignment.model, () => send(chat, message, settings), assignment.provider);
-  let response = await turn(buildKickoff(preferences), config);
-
-  for (let iteration = 1; iteration <= MAX_AGENT_ITERATIONS; iteration++) {
+  for (let iteration = 1; ; iteration++) {
     const calls = response.functionCalls ?? [];
     if (calls.length === 0) {
       const conclusion = response.text?.trim() ?? '';
-      if (conclusion) {
-        logger.info({ iterations: iteration - 1 }, 'Menu agent finished planning');
-        return { candidates, reviewed, conclusion, iterations: iteration - 1 };
-      }
-      // The KIE proxy occasionally answers a turn with no candidates at all
-      // (HTTP 200, empty body) under load; ending the session here would fail
-      // finalize with an empty plan, so nudge once for the summary instead.
-      logger.warn({ iteration }, 'Menu agent got an empty model turn, nudging for a summary');
-      const nudged = await turn(EMPTY_TURN_NUDGE, { systemInstruction: config.systemInstruction });
-      return { candidates, reviewed, conclusion: nudged.text ?? '', iterations: iteration - 1 };
+      logger.info({ iterations: iteration - 1 }, 'Menu agent finished planning');
+      return { assignment, candidates, reviewed, conclusion, iterations: iteration - 1 };
     }
 
     logger.debug(
@@ -157,12 +163,13 @@ export async function runMenuAgent(preferences: MenuPreferences): Promise<MenuAg
       }
       reviewed = draft.data.map(meal => meal.recipes.map(recipe => recipe.recipe_id));
     });
+    // Gemini requires a functionResponse for every pending call. Withhold
+    // tools on the last response itself so there is never a dangling call.
+    if (iteration === MAX_AGENT_ITERATIONS) {
+      logger.warn({ iteration }, 'Menu agent hit the iteration cap');
+      const summary = await turn(parts, { systemInstruction: buildSystemPrompt() + '\n' + WRAP_UP });
+      return { assignment, candidates, reviewed, conclusion: summary.text ?? '', iterations: iteration };
+    }
     response = await turn(parts, config);
   }
-
-  logger.warn({ maxIterations: MAX_AGENT_ITERATIONS }, 'Menu agent hit the iteration cap');
-  // The capped turn may still be mid-tool-call, so ask for a summary with the
-  // tools withheld instead of finalizing whatever half-turn we are holding.
-  const wrapUp = await turn(WRAP_UP, { systemInstruction: config.systemInstruction });
-  return { candidates, reviewed, conclusion: wrapUp.text ?? response.text ?? '', iterations: MAX_AGENT_ITERATIONS };
 }

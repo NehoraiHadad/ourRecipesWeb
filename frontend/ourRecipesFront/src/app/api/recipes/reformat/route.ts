@@ -2,11 +2,11 @@
  * POST /api/recipes/reformat
  * AI reformatting of recipe text
  */
+import { aiErrorResponse } from '@/lib/ai/apiError';
 import { readTextFields } from '@/lib/ai/gemini/requestText';
 import { NextRequest } from 'next/server';
 import { reformatRecipe } from '@/lib/services/aiService';
 import { successResponse } from '@/lib/utils/api-response';
-import { handleApiError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 
 export async function POST(request: NextRequest) {
@@ -21,8 +21,7 @@ export async function POST(request: NextRequest) {
 
     return successResponse({ message: reformattedText });
   } catch (error) {
-    logger.error({ error }, 'Failed to reformat recipe');
-    return handleApiError(error);
+    return aiErrorResponse('reformat', error);
   }
 }
 

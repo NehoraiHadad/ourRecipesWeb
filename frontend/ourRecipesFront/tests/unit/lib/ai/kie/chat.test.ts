@@ -3,6 +3,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { kieChatText } from '@/lib/ai/kie/chat';
+import { kieGeminiJson } from '@/lib/ai/kie/geminiJson';
 import { KieApiError } from '@/lib/ai/kie/client';
 
 const fetchMock = vi.mocked(global.fetch);
@@ -113,5 +114,30 @@ describe('kieChatText', () => {
     await expect(kieChatText({ model: 'gpt-5-6-luna', instructions: 'x', input: 'y' })).rejects.toBeInstanceOf(
       KieApiError
     );
+  });
+});
+
+describe('KIE text transport', () => {
+  it('rejects incomplete responses even when partial output looks usable', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ status: 'incomplete', output: [{ type: 'message', content: [{ text: '{}' }] }] }));
+    await expect(kieChatText({ model: 'gpt', instructions: 'x', input: 'y' })).rejects.toMatchObject({ code: 502 });
+  });
+
+  it('does not start a request after its deadline', async () => {
+    await expect(kieGeminiJson({ model: 'gemini', schema: {}, prompt: 'x', deadlineMs: Date.now() - 1 }))
+      .rejects.toMatchObject({ code: 408 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('preserves embedded upstream errors without exposing private provider text', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ error: { code: 429, message: 'secret' } }));
+    await expect(kieGeminiJson({ model: 'gemini', schema: {}, prompt: 'x' }))
+      .rejects.toMatchObject({ code: 429, message: expect.not.stringContaining('secret') });
+  });
+
+  it('ignores Gemini thought parts when assembling JSON', async () => {
+    const parts = [{ thought: true, text: 'reasoning' }, { text: '{' }, { text: '}' }];
+    fetchMock.mockResolvedValue(jsonResponse({ candidates: [{ content: { parts } }] }));
+    await expect(kieGeminiJson({ model: 'gemini-3-8-flash', schema: {}, prompt: 'x' })).resolves.toBe('{}');
   });
 });

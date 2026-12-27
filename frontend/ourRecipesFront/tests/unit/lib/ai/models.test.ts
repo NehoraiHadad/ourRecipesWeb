@@ -29,8 +29,8 @@ describe('getModelFor', () => {
   });
 
   it('defaults optimize_steps and menu_agent to the KIE Gemini proxy', () => {
-    expect(getModelFor('optimize_steps')).toEqual({ provider: 'kie', model: 'gemini-3-7-flash' });
-    expect(getModelFor('menu_agent')).toEqual({ provider: 'kie', model: 'gemini-3-7-flash' });
+    expect(getModelFor('optimize_steps')).toEqual({ provider: 'kie', model: 'gemini-3-8-flash' });
+    expect(getModelFor('menu_agent')).toEqual({ provider: 'kie', model: 'gemini-3-8-flash' });
   });
 
   it('parses a provider:model env override', () => {

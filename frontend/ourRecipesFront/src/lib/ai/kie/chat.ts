@@ -9,16 +9,15 @@
  * omitting it would leak the coding-agent persona into recipe text.
  */
 import { logger } from '@/lib/logger';
+import { requestKieText } from './textRequest';
 import { KieApiError } from './client';
 
 const CHAT_API_URL = 'https://api.kie.ai/codex/v1/responses';
-/** Chat completions can run longer than the Jobs API's per-call budget. */
-const HTTP_TIMEOUT_MS = 60_000;
-
 const log = logger.child({ context: 'ai/kie/chat' });
 
 export interface KieChatTextOptions {
   model: string;
+  deadlineMs?: number;
   /** Overrides the endpoint's baked-in system prompt. Required — see module docs. */
   instructions: string;
   input: string;
@@ -43,37 +42,22 @@ interface KieChatOutputItem {
   content?: KieChatContentItem[];
 }
 
-interface KieChatUsage {
-  input_tokens?: number;
-  output_tokens?: number;
-  output_tokens_details?: { reasoning_tokens?: number };
-}
-
 interface KieChatResponseBody {
   output?: KieChatOutputItem[];
-  usage?: KieChatUsage;
-  // Error shapes seen in practice: {code, msg} and {status, error, message}.
-  code?: number;
-  msg?: string;
   status?: string;
-  error?: string;
-  message?: string;
-}
-
-/** Reads the API key at call time (never at module load) so tests/cold starts can set it first. */
-function getApiKey(): string {
-  const key = process.env.KIE_API_KEY;
-  if (!key) {
-    throw new KieApiError({ method: 'chat', code: 0, description: 'KIE_API_KEY is not configured' });
-  }
-  return key;
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    output_tokens_details?: { reasoning_tokens?: number };
+  };
 }
 
 function extractText(output: KieChatOutputItem[] | undefined): string {
   return (output ?? [])
     .filter((item) => item.type === 'message')
     .flatMap((item) => item.content ?? [])
-    .map((content) => content.text ?? '')
+    .filter((content) => !content.type || content.type === 'output_text' || content.type === 'text')
+    .map((content) => typeof content.text === 'string' ? content.text : '')
     .join('');
 }
 
@@ -88,54 +72,31 @@ export async function kieChatText({
   instructions,
   input,
   reasoningEffort = 'low',
-  schema
+  schema,
+  deadlineMs
 }: KieChatTextOptions): Promise<string> {
-  const key = getApiKey();
-
-  let response: Response;
-  try {
-    response = await fetch(CHAT_API_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        instructions,
-        input,
-        reasoning: { effort: reasoningEffort },
-        ...(schema ? { text: { format: { type: 'json_schema', name: 'response', strict: true, schema } } } : {})
-      }),
-      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS)
-    });
-  } catch (error) {
-    throw new KieApiError({
-      method: 'chat',
-      code: 0,
-      description: error instanceof Error ? error.message : 'Network request failed',
-      cause: error
-    });
-  }
-
-  let body: KieChatResponseBody | null = null;
-  try {
-    body = (await response.json()) as KieChatResponseBody;
-  } catch {
-    body = null;
-  }
-
-  if (!response.ok) {
-    const description = body?.msg ?? body?.message ?? body?.error ?? `HTTP ${response.status}`;
-    const error = new KieApiError({ method: 'chat', code: body?.code ?? response.status, description });
-    log.warn({ model, code: error.code, description }, 'KIE chat call failed');
-    throw error;
-  }
+  const body = await requestKieText<KieChatResponseBody>('chat', CHAT_API_URL, {
+    model,
+    stream: false,
+    instructions,
+    input,
+    reasoning: { effort: reasoningEffort },
+    ...(schema ? { text: { format: { type: 'json_schema', name: 'response', strict: true, schema } } } : {})
+  }, deadlineMs);
 
   const text = extractText(body?.output);
-  if (!text) {
+  if (!text.trim()) {
     log.warn({ model }, 'KIE chat call returned empty output text');
-    throw new KieApiError({ method: 'chat', code: 0, description: 'KIE chat returned empty output text' });
+    throw new KieApiError({ method: 'chat', code: 502, description: 'KIE chat returned empty output text' });
   }
 
-  log.info({ model, usage: body?.usage }, 'KIE chat call succeeded');
+  const usage = body.usage;
+  const reasoning = usage?.output_tokens_details?.reasoning_tokens;
+  log.info({
+    model,
+    inputTokens: Number.isSafeInteger(usage?.input_tokens) ? usage?.input_tokens : undefined,
+    outputTokens: Number.isSafeInteger(usage?.output_tokens) ? usage?.output_tokens : undefined,
+    reasoningTokens: Number.isSafeInteger(reasoning) ? reasoning : undefined
+  }, 'KIE chat call succeeded');
   return text;
 }

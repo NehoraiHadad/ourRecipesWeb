@@ -7,10 +7,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { GoogleGenAI, Part } from '@google/genai';
 
-vi.mock('@/lib/ai/gemini/client', () => ({ getGeminiVia: vi.fn() }));
+vi.mock('@/lib/ai/gemini/client', () => ({ getGeminiVia: vi.fn(), hasGeminiKey: vi.fn() }));
 vi.mock('@/lib/ai/menu/tools', () => ({ executeMenuTool: vi.fn() }));
 
-import { getGeminiVia } from '@/lib/ai/gemini/client';
+import { getGeminiVia, hasGeminiKey } from '@/lib/ai/gemini/client';
 import { executeMenuTool } from '@/lib/ai/menu/tools';
 import { runMenuAgent, MAX_AGENT_ITERATIONS } from '@/lib/ai/menu/agent';
 
@@ -30,6 +30,8 @@ function modelTurn(options: { calls?: { name: string; args?: unknown }[]; text?:
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sendMessage.mockReset();
+  vi.mocked(hasGeminiKey).mockReturnValue(false);
   vi.mocked(getGeminiVia).mockReturnValue({ chats: { create: createChat } } as unknown as GoogleGenAI);
   vi.mocked(executeMenuTool).mockResolvedValue({ recipes: [] });
 });
@@ -40,8 +42,42 @@ describe('runMenuAgent', () => {
 
     const result = await runMenuAgent(PREFERENCES);
 
-    expect(result).toEqual({ candidates: new Map(), conclusion: 'התפריט מוכן', iterations: 0 });
+    expect(result).toMatchObject({ candidates: new Map(), conclusion: 'התפריט מוכן', iterations: 0 });
     expect(executeMenuTool).not.toHaveBeenCalled();
+  });
+
+  it('uses the configured direct fallback on failed kickoff, retaining the tools and model choice', async () => {
+    vi.mocked(hasGeminiKey).mockReturnValue(true);
+    vi.mocked(getGeminiVia).mockImplementationOnce(() => { throw new Error('KIE unavailable'); });
+    sendMessage.mockResolvedValueOnce(modelTurn({ calls: [{ name: 'search_recipes' }] }))
+      .mockResolvedValueOnce(modelTurn({ text: 'סיכום' }));
+    const result = await runMenuAgent(PREFERENCES);
+    expect(getGeminiVia).toHaveBeenNthCalledWith(2, 'gemini');
+    expect(result.assignment.provider).toBe('gemini');
+    expect(sendMessage.mock.calls[0][0].config.tools).toHaveLength(1);
+    expect(executeMenuTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('honors an expired planning deadline without sending or starting a fallback', async () => {
+    vi.mocked(hasGeminiKey).mockReturnValue(true);
+    await expect(runMenuAgent(PREFERENCES, Date.now() - 1)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(getGeminiVia).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the KIE error when no direct fallback is configured', async () => {
+    sendMessage.mockRejectedValueOnce(new Error('Invalid KIE key'));
+    await expect(runMenuAgent(PREFERENCES)).rejects.toThrow('Invalid KIE key');
+    expect(getGeminiVia).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not restart a failed session once recipe tools have run', async () => {
+    vi.mocked(hasGeminiKey).mockReturnValue(true);
+    sendMessage.mockResolvedValueOnce(modelTurn({ calls: [{ name: 'search_recipes' }] }))
+      .mockRejectedValueOnce(new Error('provider failed'));
+    await expect(runMenuAgent(PREFERENCES)).rejects.toThrow('provider failed');
+    expect(getGeminiVia).toHaveBeenCalledTimes(1);
+    expect(executeMenuTool).toHaveBeenCalledTimes(1);
   });
 
   it('keeps free text out of system instructions and ignores conflicting dietary tags', async () => {
@@ -141,7 +177,7 @@ describe('runMenuAgent', () => {
     expect(result.conclusion).toBe('סיכום אחרי ניסיון שני');
   });
 
-  it('nudges once for a summary when a turn comes back completely empty', async () => {
+  it('resends the tool results after an empty turn without repeating database calls', async () => {
     sendMessage
       .mockResolvedValueOnce(modelTurn({ calls: [{ name: 'search_recipes' }] }))
       .mockResolvedValueOnce(modelTurn({}))
@@ -150,20 +186,25 @@ describe('runMenuAgent', () => {
     const result = await runMenuAgent(PREFERENCES);
 
     expect(result.conclusion).toBe('סיכום אחרי דחיפה');
-    const nudge = sendMessage.mock.calls[2][0];
-    expect(nudge.config.tools).toBeUndefined();
+    const retry = sendMessage.mock.calls[2][0];
+    expect(retry.message).toEqual(sendMessage.mock.calls[1][0].message);
+    expect(retry.config.tools).toHaveLength(1);
+    expect(executeMenuTool).toHaveBeenCalledTimes(1);
   });
 
   it('stops at the iteration cap and asks for a summary without tools', async () => {
-    sendMessage.mockResolvedValue(modelTurn({ calls: [{ name: 'search_recipes' }], text: '' }));
-    sendMessage.mockResolvedValueOnce(modelTurn({ calls: [{ name: 'search_recipes' }] }));
+    for (let i = 0; i < MAX_AGENT_ITERATIONS; i++) {
+      sendMessage.mockResolvedValueOnce(modelTurn({ calls: [{ name: 'search_recipes' }] }));
+    }
+    sendMessage.mockResolvedValueOnce(modelTurn({ text: 'סיכום אחרון' }));
 
     const result = await runMenuAgent(PREFERENCES);
 
     expect(executeMenuTool).toHaveBeenCalledTimes(MAX_AGENT_ITERATIONS);
-    // kickoff + one send per iteration + the tool-free wrap-up turn.
-    expect(sendMessage).toHaveBeenCalledTimes(MAX_AGENT_ITERATIONS + 2);
-    const wrapUp = sendMessage.mock.calls[MAX_AGENT_ITERATIONS + 1][0];
+    expect(sendMessage).toHaveBeenCalledTimes(MAX_AGENT_ITERATIONS + 1);
+    const wrapUp = sendMessage.mock.calls[MAX_AGENT_ITERATIONS][0];
+    expect(wrapUp.message[0].functionResponse.name).toBe('search_recipes');
+    expect(result.conclusion).toBe('סיכום אחרון');
     expect(wrapUp.config.tools).toBeUndefined();
     expect(result.iterations).toBe(MAX_AGENT_ITERATIONS);
   });
