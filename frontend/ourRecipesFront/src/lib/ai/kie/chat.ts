@@ -8,6 +8,7 @@
  * is the only way to override it, so it is a required field on every call —
  * omitting it would leak the coding-agent persona into recipe text.
  */
+import { contentBlocked } from '../gemini/completion';
 import { logger } from '@/lib/logger';
 import { requestKieText } from './textRequest';
 import { KieApiError } from './client';
@@ -22,13 +23,7 @@ export interface KieChatTextOptions {
   instructions: string;
   input: string;
   reasoningEffort?: 'low' | 'medium' | 'high';
-  /**
-   * Standard JSON Schema for structured output. The endpoint is an OpenAI
-   * Responses API proxy and passes `text.format` through even though KIE's
-   * docs omit it (verified empirically 2026-08-26: strict json_schema is
-   * enforced on gpt-5-6-luna). Use `toStrictJsonSchema` to derive this from
-   * a Gemini `Schema` so each schema is authored once.
-   */
+  /** Strict text.format JSON schema derived from the shared Gemini schema. */
   schema?: Record<string, unknown>;
 }
 
@@ -38,6 +33,7 @@ interface KieChatContentItem {
 }
 
 interface KieChatOutputItem {
+  status?: string;
   type?: string;
   content?: KieChatContentItem[];
 }
@@ -53,8 +49,12 @@ interface KieChatResponseBody {
 }
 
 function extractText(output: KieChatOutputItem[] | undefined): string {
-  return (output ?? [])
-    .filter((item) => item.type === 'message')
+  const messages = (output ?? []).filter((item) => item.type === 'message');
+  if (messages.some(item => item.content?.some(part => part.type === 'refusal'))) throw contentBlocked();
+  if (messages.some(item => item.status && item.status !== 'completed')) {
+    throw new KieApiError({ method: 'chat', code: 502, description: 'Incomplete assistant message' });
+  }
+  return messages
     .flatMap((item) => item.content ?? [])
     .filter((content) => !content.type || content.type === 'output_text' || content.type === 'text')
     .map((content) => typeof content.text === 'string' ? content.text : '')

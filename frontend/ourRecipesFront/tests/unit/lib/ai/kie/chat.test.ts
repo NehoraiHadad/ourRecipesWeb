@@ -118,8 +118,35 @@ describe('kieChatText', () => {
 });
 
 describe('KIE text transport', () => {
-  it('rejects incomplete responses even when partial output looks usable', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ status: 'incomplete', output: [{ type: 'message', content: [{ text: '{}' }] }] }));
+  it.each([
+    { output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'private' }, { text: '{}' }] }] },
+    { status: 'incomplete', incomplete_details: { reason: 'content_filter' } }
+  ])('rejects blocked Responses output without exposing content (%#)', async body => {
+    fetchMock.mockResolvedValue(jsonResponse(body));
+    await expect(kieChatText({ model: 'gpt', instructions: 'x', input: 'y' }))
+      .rejects.toMatchObject({ statusCode: 422, message: expect.not.stringContaining('private') });
+  });
+
+  it('rejects a partially completed message even if the outer status says completed', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      status: 'completed', output: [{ type: 'message', status: 'incomplete', content: [{ text: '{}' }] }]
+    }));
+    await expect(kieChatText({ model: 'gpt', instructions: 'x', input: 'y' })).rejects.toMatchObject({ code: 502 });
+  });
+
+  it.each([['MAX_TOKENS', 502], ['SAFETY', 422], ['OTHER', 502]])(
+    'rejects valid-looking Gemini JSON when finishReason is %s', async (finishReason, statusCode) => {
+      fetchMock.mockResolvedValue(jsonResponse({ candidates: [{ finishReason, content: { parts: [{ text: '{}' }] } }] }));
+      await expect(kieGeminiJson({ model: 'gemini-3-8-flash', schema: {}, prompt: 'x' }))
+        .rejects.toMatchObject({ statusCode });
+    }
+  );
+
+  it.each([
+    { status: 'incomplete' },
+    { incomplete_details: { reason: 'max_output_tokens' } }
+  ])('rejects incomplete responses even when partial output looks usable (%#)', async fields => {
+    fetchMock.mockResolvedValue(jsonResponse({ ...fields, output: [{ type: 'message', content: [{ text: '{}' }] }] }));
     await expect(kieChatText({ model: 'gpt', instructions: 'x', input: 'y' })).rejects.toMatchObject({ code: 502 });
   });
 

@@ -5,20 +5,21 @@
  * so routes and existing test mocks keep working.
  *
  * KIE provides GPT and Gemini surfaces. Validate before leaving the
- * provider attempt so a malformed recipe can recover through direct
- * Gemini when configured. Only validated JSON becomes channel text.
+ * provider attempt so a malformed recipe can recover via the configured
+ * alternate model. Only validated JSON becomes channel text.
  */
 import { ThinkingLevel, type Schema } from '@google/genai';
-import { BadGatewayError } from '@/lib/utils/api-errors';
+import { ApiError, BadGatewayError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
 import { OPTIMIZED_STEPS_SCHEMA, parseOptimizedSteps } from '@/lib/recipes/optimizedSteps';
-import { parseRecipeJson, recipeJsonToChannelText, RECIPE_JSON_SCHEMA } from '@/lib/recipes/recipeJson';
+import { parseRecipeJson, recipeJsonToChannelText, recipeJsonSchema } from '@/lib/recipes/recipeJson';
 import { kieChatText, kieGeminiJson, toStrictJsonSchema } from '@/lib/ai/kie';
-import { getModelFor, GEMINI_TEXT_FALLBACK_MODEL, type AiTask } from '@/lib/ai/models';
-import { hasGeminiKey } from './client';
+import type { AiModelAssignment, AiTask } from '@/lib/ai/models';
+import { resolvePlan, runAttempt } from '@/lib/ai/control/runtime';
 import { generateJson } from './generate';
 import {
-  KITCHEN_INSTRUCTIONS,
+  geminiInput,
+  type RecipePrompt,
   buildSuggestionPrompt,
   buildReformatPrompt,
   buildRefinePrompt,
@@ -26,48 +27,51 @@ import {
   type RecipeSuggestionParams
 } from './prompts';
 
-// Leave 10s of the 60s function limit for auth, validation and serialization.
-// A single provider gets the full generation budget. With two configured,
-// reserve half for recovery, including from invalid structured answers.
-async function generateTaskJson<T>(
-  task: AiTask, prompt: string, schema: Schema, parse: (text: string) => T | null
-): Promise<T | null> {
-  const assignment = getModelFor(task);
-  const deadlineMs = Date.now() + 50_000;
-
-  if (assignment.provider === 'kie') {
-    const canRecover = hasGeminiKey();
-    const options = { model: assignment.model, deadlineMs: canRecover ? deadlineMs - 25_000 : deadlineMs };
-    try {
-      const text = assignment.model.startsWith('gemini')
-        ? await kieGeminiJson({ ...options, prompt, schema })
-        : await kieChatText({
-            ...options,
-            instructions: KITCHEN_INSTRUCTIONS,
-            input: prompt,
-            schema: toStrictJsonSchema(schema)
-          });
-      const result = parse(text);
-      if (result !== null || !canRecover) return result;
-      logger.warn({ task }, 'Invalid KIE output, falling back to direct Gemini');
-    } catch (error) {
-      if (!canRecover) throw error;
-      const code = (error as { code?: unknown } | null)?.code;
-      logger.warn({ task, code: Number.isInteger(code) ? code : undefined }, 'KIE request failed, falling back to direct Gemini');
+async function requestJson(
+  { model, provider }: AiModelAssignment, prompt: RecipePrompt, schema: Schema, deadlineMs: number
+) {
+  const options = { model, deadlineMs };
+  if (provider === 'kie') {
+    if (model.startsWith('gemini')) {
+      return kieGeminiJson({ ...options, prompt: geminiInput(prompt, true), schema });
     }
+    return kieChatText({ ...options, ...prompt, schema: toStrictJsonSchema(schema) });
   }
 
-  const model = assignment.provider === 'gemini' ? assignment.model : GEMINI_TEXT_FALLBACK_MODEL;
-  const text = await generateJson({
-    model, prompt, schema, deadlineMs,
-    // Gemini 2.x rejects thinkingLevel, even for an otherwise valid request.
-    config: model.startsWith('gemini-3') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}
+  return generateJson({
+    ...options, prompt: geminiInput(prompt, false), schema,
+    config: {
+      systemInstruction: prompt.instructions,
+      // Gemini 2.x rejects thinkingLevel, even for an otherwise valid request.
+      ...(model.startsWith('gemini-3') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {})
+    }
   });
-  return parse(text);
 }
 
-async function generateRecipeText(task: AiTask, prompt: string, quickPrep = false): Promise<string> {
-  const recipe = await generateTaskJson(task, prompt, RECIPE_JSON_SCHEMA, text => {
+// Leave 10s of the 60s function limit for auth, validation and serialization.
+// Reserve half for recovery, including from invalid structured answers.
+async function generateTaskJson<T>(
+  task: AiTask, prompt: RecipePrompt, schema: Schema, parse: (text: string) => T | null
+): Promise<T | null> {
+  const deadline = Date.now() + 50_000;
+  const { primary, fallback } = await resolvePlan(task);
+  const attempt = (assignment: AiModelAssignment, deadlineMs: number) =>
+    runAttempt(task, assignment, async () => parse(await requestJson(assignment, prompt, schema, deadlineMs)));
+
+  if (!fallback) return attempt(primary, deadline);
+  try {
+    const result = await attempt(primary, deadline - 25_000);
+    if (result !== null) return result;
+  } catch (error) {
+    // An explicit content block must not send the request to another model.
+    if ((error instanceof ApiError && error.statusCode === 422) || Date.now() >= deadline) throw error;
+  }
+  logger.warn({ task, model: primary.model }, 'Trying alternate model after failed recipe generation');
+  return attempt(fallback, deadline);
+}
+
+async function generateRecipeText(task: AiTask, prompt: RecipePrompt, quickPrep = false): Promise<string> {
+  const recipe = await generateTaskJson(task, prompt, recipeJsonSchema(quickPrep), text => {
     const result = parseRecipeJson(text);
     if (!result?.categories.length || !result.preparationTime || !result.difficulty ||
         !/[א-ת]/.test(result.instructions.join(' '))) return null;

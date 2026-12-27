@@ -37,12 +37,14 @@ export const RECIPE_JSON_SCHEMA: Schema = {
     title: { type: Type.STRING, description: 'Recipe name in Hebrew, no emoji.' },
     categories: {
       type: Type.ARRAY,
+      minItems: '1', maxItems: String(MAX_CATEGORIES),
       description: 'One to five Hebrew categories, e.g. "מנות עיקריות", "צמחוני".',
       items: { type: Type.STRING }
     },
     preparation_time: {
       type: Type.INTEGER,
-      description: 'Whole minutes until serving including waits and cooling, from 1 to 1440.'
+      minimum: 1, maximum: MAX_PREP_MINUTES,
+      description: 'Whole minutes until serving including waits and cooling.'
     },
     difficulty: {
       type: Type.STRING,
@@ -61,12 +63,26 @@ export const RECIPE_JSON_SCHEMA: Schema = {
     },
     tips: {
       type: Type.ARRAY,
-      description: 'Optional short Hebrew tips.',
+      description: 'Short Hebrew tips. Return [] when there are none.',
       items: { type: Type.STRING }
     }
   },
-  required: ['title', 'categories', 'preparation_time', 'difficulty', 'ingredients', 'instructions']
+  required: ['title', 'categories', 'preparation_time', 'difficulty', 'ingredients', 'instructions', 'tips']
 };
+
+// Do not constrain ingredient or step counts in the schema. An empty array
+// must remain possible when the source is incomplete or constraints conflict.
+export function recipeJsonSchema(quickPrep = false): Schema {
+  if (!quickPrep) return RECIPE_JSON_SCHEMA;
+  const properties = RECIPE_JSON_SCHEMA.properties!;
+  return {
+    ...RECIPE_JSON_SCHEMA,
+    properties: {
+      ...properties,
+      preparation_time: { ...properties.preparation_time, maximum: 30 }
+    }
+  };
+}
 
 // Channel fields are line-oriented. A newline inside a generated value must
 // never become a new label (e.g. a second preparation time) after rendering.
@@ -120,7 +136,13 @@ export function parseRecipeJson(text: string): RecipeJson | null {
   const level = typeof record.difficulty === 'string' ? record.difficulty.trim() : '';
   const difficulty = Object.prototype.hasOwnProperty.call(DIFFICULTY_HE_TO_ENUM, level)
     ? DIFFICULTY_HE_TO_ENUM[level] : undefined;
-  const categories = asStringList(record.categories).flatMap(item => item.split(',').map(s => s.trim()).filter(Boolean));
+  const categoryList = asStringList(record.categories);
+  const tips = asStringList(record.tips);
+  // Keep accepting legacy answers without optional fields, but don't lose
+  // a malformed entry from a list that the provider did supply.
+  if (record.categories !== undefined && (!Array.isArray(record.categories) || categoryList.length !== record.categories.length)) return null;
+  if (record.tips !== undefined && (!Array.isArray(record.tips) || tips.length !== record.tips.length)) return null;
+  const categories = categoryList.flatMap(item => item.split(',').map(s => s.trim()).filter(Boolean));
 
   return {
     title,
@@ -129,7 +151,7 @@ export function parseRecipeJson(text: string): RecipeJson | null {
     instructions,
     preparationTime,
     difficulty,
-    tips: asStringList(record.tips)
+    tips
   };
 }
 

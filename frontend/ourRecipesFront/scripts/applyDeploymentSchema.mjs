@@ -20,5 +20,7 @@ try {
     await client.query(await readFile('prisma/sql/shopping-access.sql', 'utf8'));
     await client.query(await readFile('prisma/sql/telegram-recipe-photos.sql', 'utf8'));
     console.log('Applied the Telegram recipe photo schema.');
+    await client.query(await readFile('prisma/sql/ai-control.sql', 'utf8'));
+    console.log('Applied the AI settings and usage schema.');
   }
 } finally { await client.end(); }

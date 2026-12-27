@@ -21,8 +21,12 @@ import type {
 import { z } from 'zod';
 import { logger } from '@/lib/logger';
 import { observeGemini } from '@/lib/ai/gemini/observe';
-import { getGeminiVia, hasGeminiKey } from '@/lib/ai/gemini/client';
-import { getModelFor, GEMINI_TEXT_FALLBACK_MODEL, type AiModelAssignment } from '@/lib/ai/models';
+import { getGeminiVia } from '@/lib/ai/gemini/client';
+import { ApiError, BadGatewayError } from '@/lib/utils/api-errors';
+import { assertGeminiComplete } from '@/lib/ai/gemini/completion';
+import { runAttempt } from '@/lib/ai/control/runtime';
+import type { ModelPlan } from '@/lib/ai/control/types';
+import type { AiModelAssignment } from '@/lib/ai/models';
 import { withRetry } from '@/lib/ai/gemini/retry';
 import { MENU_TOOL_DECLARATIONS } from './declarations';
 import { conflictsWithDiet } from './dietary';
@@ -68,19 +72,19 @@ function buildConfig(): GenerateContentConfig {
 function createTurn(assignment: AiModelAssignment, config: GenerateContentConfig, deadlineMs: number) {
   const { model, provider } = assignment;
   const chat = getGeminiVia(provider).chats.create({ model, config });
-  return (message: PartListUnion, settings: GenerateContentConfig) =>
+  return (message: PartListUnion, settings: GenerateContentConfig, turnDeadline = deadlineMs) =>
     observeGemini('menu-turn', model, () => withRetry(
       async (signal) => {
         const response = await chat.sendMessage({ message, config: { ...settings, abortSignal: signal } });
+        assertGeminiComplete(response);
         // The SDK omits empty turns (including their input) from curated
         // history. Resend the same tool responses without rerunning the tools.
-        if (!response.functionCalls?.length && !response.text?.trim() &&
-            !response.promptFeedback?.blockReason && !response.candidates?.[0]?.finishReason) {
+        if (!response.functionCalls?.length && !response.text?.trim()) {
           throw Object.assign(new Error('Empty menu turn'), { status: 502 });
         }
         return response;
       },
-      { timeoutMs: TURN_TIMEOUT_MS, deadlineMs }
+      { timeoutMs: TURN_TIMEOUT_MS, deadlineMs: turnDeadline }
     ), provider);
 }
 
@@ -103,26 +107,43 @@ async function runCall(call: FunctionCall): Promise<Part> {
   }
 }
 
-export async function runMenuAgent(preferences: MenuPreferences, deadlineMs = Date.now() + 170_000): Promise<MenuAgentResult> {
+export async function runMenuAgent(
+  preferences: MenuPreferences, { primary, fallback }: ModelPlan, deadlineMs = Date.now() + 170_000
+): Promise<MenuAgentResult> {
   const config = buildConfig();
-  const candidates = new Map<number, string>();
-  let reviewed: number[][] | undefined;
-  let assignment = getModelFor('menu_agent');
   const kickoff = buildKickoff(preferences);
-  let turn: ReturnType<typeof createTurn>;
-  let response: GenerateContentResponse;
+  let started = false;
+  const attempt = (assignment: AiModelAssignment, firstDeadline: number) =>
+    runAttempt('menu_agent', assignment, async () => {
+      const turn = createTurn(assignment, config, deadlineMs);
+      const response = await turn(kickoff, config, firstDeadline);
+      // A chat endpoint may silently ignore tool declarations. A first-turn
+      // menu cannot be grounded in the family's recipes without a lookup.
+      if (!response.functionCalls?.length && response.text?.trim() !== 'NO_MATCH') {
+        throw BadGatewayError('לא התקבל חיפוש במאגר המתכונים. נסו שוב.');
+      }
+      started = true;
+      return continueChat(preferences, assignment, config, turn, response);
+    });
+
   try {
-    turn = createTurn(assignment, config, deadlineMs);
-    response = await turn(kickoff, config);
+    // Leave at least half of the planning window to restart a stalled kickoff.
+    const firstDeadline = fallback ? Math.floor((Date.now() + deadlineMs) / 2) : deadlineMs;
+    return await attempt(primary, firstDeadline);
   } catch (error) {
     // Do not restart a populated chat or replay database tools on another provider.
-    if (assignment.provider !== 'kie' || !hasGeminiKey() || Date.now() >= deadlineMs) throw error;
-    logger.warn('Menu kickoff failed, starting a direct Gemini chat');
-    assignment = { provider: 'gemini', model: GEMINI_TEXT_FALLBACK_MODEL };
-    turn = createTurn(assignment, config, deadlineMs);
-    response = await turn(kickoff, config);
+    if (started || !fallback || Date.now() >= deadlineMs || (error instanceof ApiError && error.statusCode === 422)) throw error;
+    logger.warn('Menu kickoff failed, starting a new chat with the fallback model');
+    return attempt(fallback, deadlineMs);
   }
+}
 
+async function continueChat(
+  preferences: MenuPreferences, assignment: AiModelAssignment, config: GenerateContentConfig,
+  turn: ReturnType<typeof createTurn>, response: GenerateContentResponse
+): Promise<MenuAgentResult> {
+  const candidates = new Map<number, string>();
+  let reviewed: number[][] | undefined;
   for (let iteration = 1; ; iteration++) {
     const calls = response.functionCalls ?? [];
     if (calls.length === 0) {

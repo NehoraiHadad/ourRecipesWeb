@@ -1,8 +1,11 @@
+import { ApiError } from '@/lib/utils/api-errors';
+import { contentBlocked } from '../gemini/completion';
 import { KieApiError } from './client';
 
 interface Envelope {
   code?: number;
   status?: string;
+  incomplete_details?: { reason?: string };
   error?: string | { code?: number };
 }
 
@@ -27,8 +30,9 @@ export async function requestKieText<T extends Envelope>(
     });
     const body = await response.json().catch(() => null) as T | null;
     if (signal.aborted) throw timeoutError();
+    if (body?.incomplete_details?.reason === 'content_filter') throw contentBlocked();
     const code = body?.code ?? (typeof body?.error === 'object' ? body.error?.code : undefined);
-    if (!response.ok || !body || body.error || (code && code !== 200) ||
+    if (!response.ok || !body || body.error || body.incomplete_details?.reason || (code && code !== 200) ||
         (body.status && body.status !== 'completed' && body.status !== 'success')) {
       throw new KieApiError({
         method, code: !response.ok ? response.status : typeof code === 'number' && code >= 400 ? code : 502,
@@ -37,7 +41,7 @@ export async function requestKieText<T extends Envelope>(
     }
     return body;
   } catch (error) {
-    if (error instanceof KieApiError) throw error;
+    if (error instanceof KieApiError || error instanceof ApiError) throw error;
     if (signal.aborted) throw timeoutError();
     throw new KieApiError({ method, code: 502, description: 'Network request failed' });
   }
