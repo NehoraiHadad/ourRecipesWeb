@@ -19,7 +19,7 @@ export function ModelSelect({ models, options, value, label, onChange, optional 
       {choices.map(id => {
         const available = models.find(item => item.id === id)?.available;
         return <option key={id} value={id} disabled={!available || !options.includes(id)}>
-          {modelName(models, id)}{!available && ' (לא מוגדר)'}
+          {modelName(models, id)}{!available && ' (לא זמין)'}
         </option>;
       })}
     </select>
@@ -45,7 +45,11 @@ export default function ModelSettings({ dashboard, overrides, change }: {
           const override = overrides[task.id];
           const choice = override ?? task.defaults;
           const { primary, fallback } = choice;
-          const missing = [primary, fallback].some(id => id && !models.find(item => item.id === id)?.available);
+          const ids = [primary, fallback];
+          const missing = ids.some(id => id && !models.find(item => item.id === id)?.available
+            && dashboard.discovery?.lifecycle[id]?.status !== 'retired');
+          const supportChanged = ids.some(id => id && dashboard.discovery?.lifecycle[id]
+            && dashboard.discovery.lifecycle[id].status !== 'active');
           return (
             <section key={task.id} className="grid items-center gap-3 py-4 md:grid-cols-[1.2fr_2fr_2fr]">
               <div className="flex flex-wrap items-center justify-between gap-x-3 md:block">
@@ -76,6 +80,9 @@ export default function ModelSettings({ dashboard, overrides, change }: {
                 </p>}
               {task.id === 'transcribe' && <p className="text-sm text-secondary-700 md:col-start-2 md:col-span-2">
                 הצילום יישלח רק למודל הנבחר, בלי מעבר לספק נוסף.
+              </p>}
+              {supportChanged && <p className="text-sm text-amber-900 md:col-start-2 md:col-span-2">
+                התמיכה באחד המודלים השתנתה. לפני השמירה בדקו את החלופות בקטלוג.
               </p>}
               {missing && <p className="text-sm text-amber-900 md:col-start-2 md:col-span-2">
                 חסר חיבור לאחד המודלים שנבחרו. בדקו את הגדרות הספק בשרת.

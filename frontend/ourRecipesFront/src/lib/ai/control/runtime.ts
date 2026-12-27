@@ -26,7 +26,7 @@ async function bounded<T>(work: Promise<T>, ms: number) {
 
 export async function resolvePlan(task: Task): Promise<ModelPlan> {
   const model = trial.getStore();
-  if (model && task === 'reformat') return { primary: model };
+  if (model) return { primary: model };
   try {
     const { overrides } = await bounded(readSettings(), 3000);
     return toPlan(overrides[task] ?? defaults(task));

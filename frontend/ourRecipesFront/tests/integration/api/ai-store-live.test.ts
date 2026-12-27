@@ -33,6 +33,15 @@ describe.skipIf(!url)('AI control on isolated PostgreSQL', () => {
       { trial: false, attempts: 2, successes: 1, averageMs: 150, costUsd: 0.04 },
       { trial: true, attempts: 1, successes: 0, averageMs: 80, costUsd: 0.02 }
     ]);
-    await saveSettings({ ...settings, version: settings.version + 1 });
+    const { putSnapshot, getSnapshot } = await import('@/lib/ai/control/store');
+    const snapshot = { ids: [model], lifecycle: {}, checkedAt: new Date().toISOString(), warnings: [] };
+    await putSnapshot(snapshot);
+    expect(await getSnapshot()).toEqual(snapshot);
+    const verified = [{ id: 'gemini:gemini-9.1-flash', capability: 'recipe' as const, verifiedAt: snapshot.checkedAt }];
+    await saveSettings({ ...settings, version: settings.version + 1 }, verified);
+    expect((await readSettings()).custom).toEqual(verified);
+    await saveSettings({ ...settings, version: settings.version + 2 });
+    expect((await readSettings()).custom).toEqual(verified);
+    await saveSettings({ ...settings, version: settings.version + 3 }, []);
   });
 });

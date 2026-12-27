@@ -40,7 +40,7 @@ export function kieImageInput(
 ): Record<string, unknown> {
   const input: Record<string, unknown> = { prompt };
   if (options.aspectRatio) input.aspect_ratio = options.aspectRatio;
-  if (model !== 'google/nano-banana' && options.resolution) {
+  if (model !== 'google/nano-banana' && !model.endsWith('/economy-text-to-image') && options.resolution) {
     input.resolution = options.resolution.toUpperCase();
   }
   if (model.startsWith('nano-banana-')) input.image_input = options.imageInput ?? [];

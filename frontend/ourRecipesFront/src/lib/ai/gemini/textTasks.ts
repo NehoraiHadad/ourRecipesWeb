@@ -8,6 +8,7 @@
  * provider attempt so a malformed recipe can recover via the configured
  * alternate model. Only validated JSON becomes channel text.
  */
+import { supportsThinkingLevel } from './thinking';
 import { ThinkingLevel, type Schema } from '@google/genai';
 import { ApiError, BadGatewayError } from '@/lib/utils/api-errors';
 import { logger } from '@/lib/logger';
@@ -43,7 +44,7 @@ async function requestJson(
     config: {
       systemInstruction: prompt.instructions,
       // Gemini 2.x rejects thinkingLevel, even for an otherwise valid request.
-      ...(model.startsWith('gemini-3') ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {})
+      ...(supportsThinkingLevel(model) ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {})
     }
   });
 }

@@ -2,13 +2,16 @@
 import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET, PUT } from '@/app/api/manage/ai/route';
+import { POST as probe, DELETE as remove, GET as summary } from '@/app/api/manage/ai/models/route';
+import { GET as daily } from '@/app/api/cron/ai-models/route';
 import { POST } from '@/app/api/manage/ai/test/route';
 import { resolvePlan, runAttempt } from '@/lib/ai/control/runtime';
 import { signSession } from '@/lib/auth';
 
 const mocks = vi.hoisted(() => ({
-  allowed: vi.fn(), saveSettings: vi.fn(), recordAttempt: vi.fn(), readSettings: vi.fn()
+  allowed: vi.fn(), saveSettings: vi.fn(), recordAttempt: vi.fn(), readSettings: vi.fn(), getSnapshot: vi.fn(), probe: vi.fn()
 }));
+vi.mock('@/lib/ai/control/probe', () => ({ probeModel: mocks.probe }));
 vi.mock('@/lib/ai/control/store', () => ({ ...mocks, metrics: async () => [] }));
 vi.mock('@/lib/auth/permissions', async importOriginal => ({
   ...await importOriginal<typeof import('@/lib/auth/permissions')>(), checkEditPermission: mocks.allowed
@@ -34,6 +37,7 @@ beforeEach(async () => {
   token = await signSession({ sub: '123', type: 'telegram' });
   mocks.allowed.mockResolvedValue(true);
   mocks.readSettings.mockResolvedValue(base);
+  mocks.getSnapshot.mockResolvedValue({ ids: [], lifecycle: {}, checkedAt: new Date().toISOString(), warnings: [] });
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -119,5 +123,69 @@ describe('AI controls', () => {
     expect(await runAttempt('suggest', primary, async () => 'ok')).toBe('ok');
     mocks.readSettings.mockRejectedValue(new Error());
     await expect(resolvePlan('suggest')).rejects.toMatchObject({ statusCode: 503 });
+  });
+});
+
+describe('dynamic model enrollment', () => {
+  const id = 'gemini:gemini-9.1-flash';
+  const candidate = { id, capability: 'recipe' };
+  const overrides = { suggest: { primary: id, fallback: null } };
+
+  it('requires the server probe, grants just its capability and protects active routes', async () => {
+    mocks.saveSettings.mockImplementation((settings, custom = settings.custom) => {
+      mocks.readSettings.mockResolvedValue({ ...settings, custom });
+    });
+    expect((await PUT(request('PUT', { ...base, overrides }))).status).toBe(400);
+    expect((await PUT(request('PUT', { ...base, overrides, custom: [candidate] }))).status).toBe(400);
+    const result = await probe(request('POST', candidate));
+    expect(result.status).toBe(200);
+    expect(mocks.probe).toHaveBeenCalledWith({ provider: 'gemini', model: 'gemini-9.1-flash' }, 'recipe');
+    const { data } = await result.json();
+    expect(data.custom).toMatchObject([candidate]);
+    expect(data.overrides).toEqual({});
+    expect(data.models.find((row: { id: string }) => row.id === id).capabilities).toEqual(['recipe']);
+    const invalid = { ...base, overrides: { menu_agent: overrides.suggest } };
+    expect((await PUT(request('PUT', invalid))).status).toBe(400);
+    mocks.saveSettings.mockImplementation(settings => {
+      mocks.readSettings.mockResolvedValue({ ...settings, custom: data.custom });
+    });
+    expect((await PUT(request('PUT', { ...base, overrides }))).status).toBe(200);
+    expect(await resolvePlan('suggest')).toEqual({ primary: { provider: 'gemini', model: 'gemini-9.1-flash' } });
+    expect((await remove(request('DELETE', candidate))).status).toBe(409);
+    mocks.readSettings.mockResolvedValue({ ...base, custom: data.custom });
+    expect((await remove(request('DELETE', candidate))).status).toBe(200);
+    expect(mocks.saveSettings).toHaveBeenLastCalledWith(expect.anything(), []);
+  });
+
+  it.each(['gemini:gemini-3/../../secret', 'kie:https://example.org', 'kie:gpt-5?query', 'gemini:gemini-tts',
+    'kie:gemini-3#fragment', 'gemini:gemini-3.8-flash-tts', 'kie:gpt-image-2-text-to-image'])(
+    'rejects unsafe or mismatched recipe ID %s before any paid calls', async invalid => {
+      expect((await probe(request('POST', { ...candidate, id: invalid }))).status).toBe(400);
+      expect(mocks.probe).not.toHaveBeenCalled();
+    });
+
+  it('does not register failed checks, return provider details, or allow unauthorized trials', async () => {
+    mocks.probe.mockRejectedValue(new Error('secret text'));
+    const response = await probe(request('POST', candidate));
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain('secret text');
+    mocks.allowed.mockResolvedValue(false);
+    expect((await probe(request('POST', candidate))).status).toBe(403);
+    expect((await remove(request('DELETE', candidate))).status).toBe(403);
+    expect(mocks.probe).toHaveBeenCalledTimes(1);
+    expect(mocks.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it('surfaces lifecycle alerts, rejects retired models and checks the cron secret', async () => {
+    mocks.getSnapshot.mockResolvedValue({
+      ids: [], lifecycle: { [id]: { status: 'retired' }, [main]: { status: 'scheduled' } },
+      checkedAt: new Date().toISOString(), warnings: []
+    });
+    expect((await probe(request('POST', candidate))).status).toBe(400);
+    expect(mocks.probe).not.toHaveBeenCalled();
+    expect((await (await summary(request('GET'))).json()).data.affected).toBe(1);
+    vi.stubEnv('CRON_SECRET', 'test-cron');
+    expect((await daily(request('GET'))).status).toBe(401);
+    expect((await daily(request('GET', undefined, 'test-cron'))).status).toBe(200);
   });
 });

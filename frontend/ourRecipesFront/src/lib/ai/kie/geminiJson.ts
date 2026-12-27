@@ -10,6 +10,7 @@
  * with a 504), while the same model answered in ~6s through KIE. KIE model
  * ids use dashes (`gemini-3-8-flash`), not dots.
  */
+import { supportsThinkingLevel } from '../gemini/thinking';
 import type { Schema } from '@google/genai';
 import { assertGeminiComplete } from '../gemini/completion';
 import { logger } from '@/lib/logger';
@@ -49,7 +50,7 @@ export async function kieGeminiJson({ model, prompt, schema, deadlineMs }: KieGe
       generationConfig: {
         responseMimeType: 'application/json',
         responseSchema: schema,
-        ...(model.startsWith('gemini-3') ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
+        ...(supportsThinkingLevel(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {})
       }
     }, deadlineMs
   );

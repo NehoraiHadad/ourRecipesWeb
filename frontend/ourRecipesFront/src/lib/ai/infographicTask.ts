@@ -34,12 +34,15 @@ export async function generateRecipeInfographic(recipeContent: string): Promise<
     // Avoid a second paid request if a slow download consumed the reserve.
     if (!fallback || deadline - Date.now() < 20_000) throw error;
     log.warn('KIE infographic generation failed, falling back to direct Gemini');
-    return runAttempt('infographic', fallback, () => infographicViaGemini(fallback.model, prompt, deadline));
+    return runAttempt('infographic', fallback, async () => {
+      const bytes = await infographicViaGemini(fallback.model, prompt, deadline);
+      return storeGeneratedBytes(bytes, `infographic-fallback-${Date.now()}`, deadline);
+    });
   }
 }
 
 // Prefer the separate billing-enabled Google project when configured.
-async function infographicViaGemini(model: string, prompt: string, deadline: number): Promise<string> {
+export async function infographicViaGemini(model: string, prompt: string, deadline: number): Promise<Buffer> {
   const apiKey = process.env.GOOGLE_API_KEY_NANO_BANANA?.trim() ||
     process.env.GOOGLE_API_KEY?.trim() || process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error('Google image generation key is not configured');
@@ -49,7 +52,9 @@ async function infographicViaGemini(model: string, prompt: string, deadline: num
     model,
     contents: prompt,
     config: {
-      responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '2:3', imageSize: '2K' },
+      responseModalities: ['IMAGE'],
+      // Gemini 2.5 Flash Image supports aspect ratio but only its native resolution.
+      imageConfig: model.startsWith('gemini-2.') ? { aspectRatio: '2:3' } : { aspectRatio: '2:3', imageSize: '2K' },
       abortSignal: AbortSignal.timeout(remainingMs(deadline, 8_000))
     }
   }));
@@ -64,9 +69,5 @@ async function infographicViaGemini(model: string, prompt: string, deadline: num
     throw new Error('No image generated in Gemini fallback response');
   }
 
-  const buffer = Buffer.from(base64, 'base64');
-  const blobUrl = await storeGeneratedBytes(buffer, `infographic-fallback-${Date.now()}`, deadline);
-
-  log.info('Recipe infographic generated via Gemini fallback');
-  return blobUrl;
+  return Buffer.from(base64, 'base64');
 }

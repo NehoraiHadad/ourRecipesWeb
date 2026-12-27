@@ -34,23 +34,24 @@ export async function transcribeRecipe(data: string) {
   // A family photo goes only to the named provider. No fallback uploads, storage or retries.
   const { primary } = await resolvePlan('transcribe');
   if (primary.provider !== 'gemini') throw new Error('Transcription requires direct Gemini');
-  return runAttempt('transcribe', primary, async () => {
-    const { model } = primary;
-    const response = await observeGemini('transcription', model, () => withRetry(signal => getGemini().models.generateContent({
-      model,
-      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data } }] }],
-      config: {
-        systemInstruction: prompt,
-        responseMimeType: 'application/json',
-        responseSchema: schema,
-        abortSignal: signal
-      }
-    }), { retries: 0, timeoutMs: 45_000 }));
-    assertGeminiComplete(response);
-    try {
-      const transcript = readTranscription(JSON.parse(response.text ?? ''));
-      if (transcript) return transcript;
-    } catch { /* Malformed provider output. Do not log a private transcript. */ }
-    throw BadGatewayError('לא זוהה מתכון קריא. נסו לצלם דף אחד באור אחיד.');
-  });
+  return runAttempt('transcribe', primary, () => readRecipeImage(primary.model, data, 'image/jpeg'));
+}
+
+export async function readRecipeImage(model: string, data: string, mimeType: 'image/jpeg' | 'image/png') {
+  const response = await observeGemini('transcription', model, () => withRetry(signal => getGemini().models.generateContent({
+    model,
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data } }] }],
+    config: {
+      systemInstruction: prompt,
+      responseMimeType: 'application/json',
+      responseSchema: schema,
+      abortSignal: signal
+    }
+  }), { retries: 0, timeoutMs: 45_000 }));
+  assertGeminiComplete(response);
+  try {
+    const transcript = readTranscription(JSON.parse(response.text ?? ''));
+    if (transcript) return transcript;
+  } catch { /* Malformed provider output. Do not log a private transcript. */ }
+  throw BadGatewayError('לא זוהה מתכון קריא. נסו לצלם דף אחד באור אחיד.');
 }

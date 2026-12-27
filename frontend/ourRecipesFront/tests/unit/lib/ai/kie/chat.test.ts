@@ -168,3 +168,19 @@ describe('KIE text transport', () => {
     await expect(kieGeminiJson({ model: 'gemini-3-8-flash', schema: {}, prompt: 'x' })).resolves.toBe('{}');
   });
 });
+
+describe('version-aware provider options', () => {
+  it.each([['gpt-4o', false], ['gpt-6-1', true]] as const)('selects reasoning for %s', async (model, supported) => {
+    fetchMock.mockResolvedValue(jsonResponse({ output: [{ type: 'message', content: [{ text: '{}' }] }] }));
+    await kieChatText({ model, instructions: 'test', input: 'test' });
+    const body = JSON.parse(fetchMock.mock.calls[0][1]!.body as string);
+    expect(Boolean(body.reasoning)).toBe(supported);
+  });
+
+  it.each([['gemini-2-5-flash', false], ['gemini-4-1-flash', true]] as const)('selects thinking for %s', async (model, supported) => {
+    fetchMock.mockResolvedValue(jsonResponse({ candidates: [{ content: { parts: [{ text: '{}' }] } }] }));
+    await kieGeminiJson({ model, prompt: 'test', schema: {} });
+    const body = JSON.parse(fetchMock.mock.calls[0][1]!.body as string);
+    expect(Boolean(body.generationConfig.thinkingConfig)).toBe(supported);
+  });
+});
